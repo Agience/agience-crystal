@@ -2,6 +2,7 @@
   "content_type": "application/vnd.agience.anchor+json",
   "version": 1,
   "inherits": ["application/json"],
+  "readable_context": true,
   "description": "A MANTLE anchor — a fully-disclosed reference point in meaning space. Anchors coordinatize the encrypted search manifold (they are the routing centroids) and ground Anchored reasoning. The AnchorSet is a collection of these artifacts.",
   "context_schema": {
     "label":        { "type": "string",  "description": "The grounded concept this anchor names", "mutable": false },

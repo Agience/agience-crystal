@@ -25,27 +25,35 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from .registry import OperatorRegistry
-from crystal.operator_schema import OPERATOR_CONTENT_TYPE, spec_hash as _spec_hash
+from crystal.operator_schema import OPERATOR_CONTENT_TYPE, spec_hash as _spec_hash, validate_operator
 
 log = logging.getLogger("operators.push")
 
+# Same sentinels and meaning as `crystal.type_registration`: retry is for "not yet", not for "no".
 PUSH_FAILED = -1
+PUSH_REFUSED = -2
 
-# The one collection the pushed operator artifacts live in (created on first push).
-# Needed for content encryption, not tidiness: mantle encrypts inline content under the
-# collection's origin root, and a content-bearing top-level create fails closed (the
-# creator's grant does not yet reach the new artifact's own origin root at encrypt time).
-# Creates into a collection the creator holds grants on encrypt fine.
 #: Rows per request while scanning. Above mantle's default of 100 to cut round trips;
 #: the scan follows `has_more` regardless, so this is a batch size and never a ceiling.
 _PAGE = 200
 
-CATALOG_COLLECTION_NAME = "Operator Catalog"
+
+
+def platform_operators_id() -> Optional[str]:
+    """The platform operators' collection, which Mantle seeds under the instance namespace and the
+    pushed definitions live in. The platform's principal holds create on it, made by Origin as the
+    operator's own grant; it is also where inline content is encrypted, under the collection's
+    origin root. None without an instance namespace."""
+    import uuid
+    from prism.trust import service_identity as si
+    ns = si.get_instance_namespace()
+    return str(uuid.uuid5(ns, "platform/platform-operators")) if ns else None
 
 # The definition fields that ride in the artifact's context JSON (everything except the
 # pattern itself, which is the artifact's `content`).
@@ -112,20 +120,10 @@ class _MantleArtifactClient:
         2026-08-25 (P-6/P-7); a bare list is still read so a push pointed at an older node
         keeps working.
 
-        This used to read one page, and its own docstring flagged the risk without
-        closing it. Both callers are FIND-THEN-CREATE, so a truncated read did not degrade
-        gracefully — it created a duplicate:
-
-        * `_ensure_catalog` scans for the catalog collection and CREATES ONE when the scan
-          comes back without it. A catalog sitting past the first page produced a second
-          catalog, and the operators then split across the two.
-        * `_index` builds the operator-id → existing-artifact map the upsert depends on.
-          Truncated, every operator beyond the page was invisible to it and got RE-CREATED
-          on every push — duplicates growing without bound, one set per boot.
-
-        The server default is 100 rows. Neither caller passed a `limit`, so both were
-        capped at it, and the failure is silent on both sides: mantle answered correctly
-        and the client stopped reading.
+        `_index` is find-then-create: it builds the operator-id → existing-artifact map the
+        upsert depends on, so a truncated read would leave every operator past the page
+        invisible and re-create it on every push. The server default is 100 rows, so the scan
+        reads every page.
 
         `has_more` is the terminator, never `len(items) < limit` — a page can legitimately
         come back short. An empty page with `has_more` still set would loop for ever, so
@@ -172,17 +170,11 @@ class _MantleArtifactClient:
         return doc
 
     def _ensure_catalog(self) -> str:
+        """The platform operators' collection the definitions are created in; never created here."""
         if self._catalog_id is None:
-            for raw in self._list("/artifacts/visible") or []:
-                if raw.get("name") == CATALOG_COLLECTION_NAME:
-                    self._catalog_id = raw["id"]
-                    break
-            else:
-                created = self._post("/artifacts", {
-                    "name": CATALOG_COLLECTION_NAME,
-                    "description": "Platform operator definitions, pushed by chorus at boot.",
-                })
-                self._catalog_id = created["id"]
+            self._catalog_id = platform_operators_id()
+            if not self._catalog_id:
+                raise RuntimeError("no instance namespace, so no platform operators' collection")
         return self._catalog_id
 
     def _index(self) -> Dict[str, Tuple[str, Dict[str, Any]]]:
@@ -230,36 +222,88 @@ class _MantleArtifactClient:
         return out
 
 
-def push_operator_manifests(operators: List[Dict[str, Any]], base: str | None = None) -> int:
-    """Register a list of operator definitions (the per-persona manifests, collected by the host from
-    each persona binding) with Mantle. No shared catalog. Returns count, or PUSH_FAILED."""
+def _schema_problems(op: Dict[str, Any]) -> List[str]:
+    """The problems `OperatorRegistry.register` would raise for `op`, with the same defaults."""
+    doc = dict(op)
+    doc.setdefault("content_type", OPERATOR_CONTENT_TYPE)
+    doc.setdefault("state", "live")
+    return validate_operator(doc)
+
+
+def _split_valid(operators: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The operators that pass the schema. The rest are named in one warning and not pushed:
+    a definition that fails the schema fails it on every attempt, so it is not retried."""
+    valid: List[Dict[str, Any]] = []
+    tally: Counter = Counter()
+    for op in operators:
+        problems = _schema_problems(op)
+        if problems:
+            tally.update(problems)
+        else:
+            valid.append(op)
+    rejected = len(operators) - len(valid)
+    if rejected:
+        log.warning("%d of %d operator definitions fail the operator schema and are not pushed: %s",
+                    rejected, len(operators),
+                    "; ".join("%s (%d)" % (p, n) for p, n in tally.most_common()))
+    return valid
+
+
+def _attempt(operators: List[Dict[str, Any]], base: str | None = None) -> Tuple[int, str]:
+    """One push of schema-valid definitions: (count, "") on success, else (sentinel, the error).
+
+    A transport error or a 5xx is Mantle not answering yet: PUSH_FAILED, retried. A 4xx is Mantle
+    answering no: PUSH_REFUSED, not retried."""
     try:
         reg = OperatorRegistry(_MantleArtifactClient(base))
         n = 0
         for op in operators:
             reg.register(op)
             n += 1
-        log.info("operator manifests pushed: %d operators", n)
-        return n
+        return n, ""
+    except requests.HTTPError as e:
+        status = e.response.status_code if e.response is not None else 0
+        err = "HTTP %d from %s" % (status, e.request.url if e.request is not None else "mantle")
+        return (PUSH_REFUSED if 400 <= status < 500 else PUSH_FAILED), err
     except Exception as e:
-        log.debug("operator manifest push failed (will retry): %s: %s", type(e).__name__, e)
-        return PUSH_FAILED
+        return PUSH_FAILED, "%s: %s" % (type(e).__name__, e)
+
+
+def push_operator_manifests(operators: List[Dict[str, Any]], base: str | None = None) -> int:
+    """Register a list of operator definitions (the per-persona manifests, collected by the host from
+    each persona binding) with Mantle. No shared catalog. Returns the count pushed, PUSH_FAILED
+    (retry) or PUSH_REFUSED (do not retry)."""
+    n, err = _attempt(_split_valid(operators), base)
+    if err:
+        log.warning("operator manifest push failed: %s", err)
+    else:
+        log.info("operator manifests pushed: %d operators", n)
+    return n
 
 
 async def register_manifests_with_retry(operators: List[Dict[str, Any]]) -> None:
-    """Boot task: push the per-persona operator manifests until Mantle is reachable (chorus + mantle
+    """Boot task: push the per-persona operator manifests until Mantle answers (chorus + mantle
     boot together), then stop. `operators` is the concatenation of every persona's own manifest."""
     import asyncio
     if not operators:
         log.info("no operator manifests to register (no persona declared operators)")
         return
+    valid = _split_valid(operators)
+    if not valid:
+        return
     delay = 2.0
+    err = ""
     for _ in range(15):
-        n = await asyncio.to_thread(push_operator_manifests, operators)
-        if n != PUSH_FAILED:
+        n, err = await asyncio.to_thread(_attempt, valid)
+        if not err:
             log.info("operator manifests registered with Mantle (%d operators)", n)
             return
+        if n == PUSH_REFUSED:
+            log.warning("operator manifest registration refused by Mantle (%s); not retrying — "
+                        "%d operators", err, len(valid))
+            return
+        log.debug("operator manifest push failed (will retry): %s", err)
         await asyncio.sleep(delay)
         delay = min(delay * 1.5, 15.0)
-    log.warning("operator manifest registration did not complete (mantle unreachable); "
-                "definitions remain local until the next restart — %d operators", len(operators))
+    log.warning("operator manifest registration did not complete (%s); definitions remain local "
+                "until the next restart — %d operators", err, len(valid))

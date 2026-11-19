@@ -1,0 +1,14 @@
+{
+  "content_type": "application/vnd.agience.crosswalk+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "readable_context": true,
+  "description": "A fitted map from one embedding space to another, over a named AnchorSet, with its measured residual. Recall routing reads it before any person's key is issued, so its context is readable.",
+  "ui": {
+    "label": "Cross-walk",
+    "icon": "move-horizontal",
+    "creatable": false
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "content_type": "application/vnd.agience.recents+json",
+  "version": 1,
+  "inherits": ["application/vnd.agience.collection+json"],
+  "description": "What a person last opened, most recent first. One per person; each entry is a link, so trimming one removes only the link.",
+  "recents": {"identity": "recents", "name": "Recents", "link": "recent", "keep": 5},
+  "operations": {
+    "create": {
+      "enabled": true,
+      "requires_grant": "create",
+      "dispatch": { "kind": "native", "target": "recents.mine" }
+    },
+    "view": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": { "kind": "native", "target": "recents.list" }
+    },
+    "visit": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": { "kind": "native", "target": "recents.visit" },
+      "input_schema": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"]
+      }
+    }
+  },
+  "ui": {
+    "label": "Recents",
+    "icon": "clock"
+  }
+}

@@ -9,31 +9,367 @@
       "type": "string",
       "mutable": true,
       "part": "content",
-      "description": "The artifact's title. Part of its content, so every type inherits it: sealed under the content's key at rest and restored for a reader who may read the content. The store and the change feed carry it only as ciphertext."
+      "description": "The artifact's title. Part of its content, so every type inherits it: sealed under the content's key at rest and restored for a reader who may read the content. The store and the change feed carry it only as ciphertext.",
+      "label": "Title",
+      "editor": "title",
+      "max_length": 140
+    },
+    "description": {
+      "type": "string",
+      "mutable": true,
+      "description": "What the artifact is, in a sentence or a paragraph.",
+      "label": "Description",
+      "editor": "textarea",
+      "initial": ""
+    },
+    "content_type": {
+      "type": "string",
+      "mutable": true,
+      "description": "The media type the artifact's content is read as.",
+      "label": "Content Type",
+      "editor": "text",
+      "initial": "text/plain"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "mutable": true,
+      "description": "Words the artifact is filed and found under.",
+      "label": "Tags",
+      "editor": "tags",
+      "initial": []
     }
+  },
+  "view": {
+    "apart": {
+      "archived": {
+        "label": "Archived",
+        "always": true,
+        "when": {
+          "field": "state",
+          "equals": "archived"
+        }
+      }
+    },
+    "kind": [
+      {
+        "match": "^application/pdf$",
+        "kind": "pdf"
+      },
+      {
+        "match": "^application/(vnd\\.openxmlformats|vnd\\.ms-)",
+        "kind": "document"
+      },
+      {
+        "match": "^[^/]+/vnd\\.[^.]+\\.([^+;]+)",
+        "kind": "$1"
+      },
+      {
+        "match": "^([^/;]+)",
+        "kind": "$1"
+      }
+    ],
+    "kind_default": "unknown",
+    "sorts": {
+      "recent": {
+        "by": [
+          "created_time"
+        ],
+        "order": "desc"
+      },
+      "title": {
+        "by": [
+          "context.filename",
+          "context.title"
+        ],
+        "order": "asc",
+        "text": true
+      },
+      "created": {
+        "by": [
+          "created_time"
+        ],
+        "order": "desc"
+      },
+      "modified": {
+        "by": [
+          "modified_time",
+          "created_time"
+        ],
+        "order": "desc"
+      },
+      "manual": {}
+    },
+    "sections": {
+      "derived": {
+        "any": [
+          {
+            "field": "context.type",
+            "in": [
+              "transcript",
+              "palette-output"
+            ]
+          },
+          {
+            "field": "context.source_artifact_id",
+            "matches": "."
+          }
+        ]
+      },
+      "owner": {
+        "follow": "context.source_artifact_id",
+        "depth": 8,
+        "title": "{title} Artifacts",
+        "title_from": [
+          "context.title",
+          "context.filename",
+          "content"
+        ],
+        "untitled": "Untitled"
+      },
+      "groups": [
+        {
+          "key": "transcripts",
+          "label": "Transcripts",
+          "when": {
+            "field": "context.type",
+            "equals": "transcript"
+          }
+        },
+        {
+          "key": "palette-outputs",
+          "label": "Transform Outputs",
+          "when": {
+            "field": "context.type",
+            "equals": "palette-output"
+          }
+        },
+        {
+          "key": "stream-sessions",
+          "label": "Stream Sessions",
+          "when": {
+            "field": "context.source_artifact_id",
+            "matches": "."
+          }
+        }
+      ],
+      "counted": {
+        "not": {
+          "field": "state",
+          "equals": "archived"
+        }
+      }
+    },
+    "locks": [
+      {
+        "actions": [
+          "archive",
+          "remove",
+          "restore"
+        ],
+        "when": {
+          "all": [
+            {
+              "not": {
+                "field": "context.processing.status",
+                "equals": "failed"
+              }
+            },
+            {
+              "not": {
+                "field": "context.processing.asset_status",
+                "equals": "failed"
+              }
+            },
+            {
+              "any": [
+                {
+                  "field": "context.processing.status",
+                  "in": [
+                    "pending_upload",
+                    "pending_handler"
+                  ]
+                },
+                {
+                  "field": "context.processing.asset_status",
+                  "in": [
+                    "uploading",
+                    "pending_upload"
+                  ]
+                },
+                {
+                  "field": "context.processing.content_status",
+                  "equals": "pending_handler"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "members": {
+    "marks": [
+      {
+        "mark": "declined",
+        "when": {
+          "all": [
+            {
+              "field": "grantee_type",
+              "equals": "invite"
+            },
+            {
+              "field": "state",
+              "equals": "retired"
+            },
+            {
+              "field": "claims_count",
+              "in": [
+                0,
+                null
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "mark": "invited",
+        "when": {
+          "all": [
+            {
+              "field": "grantee_type",
+              "equals": "invite"
+            },
+            {
+              "field": "state",
+              "equals": "active"
+            },
+            {
+              "not": {
+                "field": "claims_count",
+                "reaches": "max_claims"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "mark": "member",
+        "when": {
+          "all": [
+            {
+              "field": "grantee_type",
+              "equals": "user"
+            },
+            {
+              "field": "state",
+              "equals": "active"
+            }
+          ]
+        }
+      }
+    ]
   },
   "operations": {
     "read": {
       "enabled": true,
       "requires_grant": "read",
-      "dispatch": { "kind": "artifact_crud" }
+      "dispatch": {
+        "kind": "artifact_crud"
+      }
     },
     "update": {
       "enabled": true,
       "requires_grant": "update",
-      "dispatch": { "kind": "artifact_crud" },
+      "dispatch": {
+        "kind": "artifact_crud"
+      },
       "emits": [
-        { "event": "artifact.updated", "phase": "after" }
+        {
+          "event": "artifact.updated",
+          "phase": "after"
+        }
       ]
     },
     "delete": {
       "enabled": true,
       "requires_grant": "delete",
-      "dispatch": { "kind": "artifact_crud" },
+      "dispatch": {
+        "kind": "artifact_crud"
+      },
       "emits": [
-        { "event": "artifact.deleted", "phase": "after" }
+        {
+          "event": "artifact.deleted",
+          "phase": "after"
+        }
       ]
+    },
+    "trash": {
+      "enabled": true,
+      "requires_grant": "delete",
+      "dispatch": {
+        "kind": "artifact_crud"
+      },
+      "emits": [
+        {
+          "event": "artifact.updated",
+          "phase": "after"
+        }
+      ]
+    },
+    "drop": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": {
+        "kind": "native",
+        "target": "drop.receive"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ]
+      }
+    },
+    "members": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": {
+        "kind": "native",
+        "target": "members.mark"
+      },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "grants"
+        ]
+      }
     }
+  },
+  "naming": {
+    "new": "Untitled {label}",
+    "blank_from_content": true
   },
   "ui": {
     "label": "Artifact",

@@ -1,0 +1,90 @@
+"""Drops: what an artifact does with the artifacts dropped on it, as its type declares.
+
+A type declares under `drop`:
+
+- `accepts`: the content types it takes (`*/*`, `text/*` or exact); without it, it takes no drops.
+- `op`: the operation run on it with the accepted ids as `artifacts`.
+- `label`: what the drop zone says.
+
+Dropping sends the ids; this keeps those whose type is accepted and runs the op with them. An id
+the caller cannot read, or of a type not accepted, is refused and named in the answer.
+"""
+from __future__ import annotations
+
+from typing import Any, Awaitable, Callable, List, Optional
+
+from fastapi import HTTPException
+
+from crystal.type_registry import TypeRegistry
+
+
+def spec(types: TypeRegistry, content_type: str) -> dict:
+    """The `drop` declaration for `content_type`, its own keys winning over inherited ones."""
+    out: dict = {}
+    for td in reversed(types._lineage(content_type)):
+        block = td.raw.get("drop") if isinstance(td.raw, dict) else None
+        if isinstance(block, dict):
+            out.update(block)
+    return out
+
+
+def accepted(content_type: str, accepts: List[str]) -> bool:
+    """Whether `content_type` matches one of the `accepts` patterns."""
+    ct = (content_type or "").split(";")[0].strip().lower()
+    for pattern in accepts:
+        p = str(pattern).strip().lower()
+        if p == "*/*" or (p.endswith("/*") and ct.startswith(p[:-1])) or p == ct:
+            return True
+    return False
+
+
+def _ids(body: dict) -> List[str]:
+    raw = (body or {}).get("ids")
+    seen: List[str] = []
+    for i in raw if isinstance(raw, list) else []:
+        s = str(i or "")
+        if s and s not in seen:
+            seen.append(s)
+    return seen
+
+
+async def receive(mantle: Any, types: TypeRegistry, content_type: str, artifact_id: str,
+                  body: dict, token: Optional[str],
+                  run_op: Callable[[str, dict], Awaitable[Any]]) -> dict:
+    """Runs the declared op on `artifact_id` with the dropped `ids` its type accepts."""
+    s = spec(types, content_type)
+    accepts = [str(a) for a in s.get("accepts") or []]
+    op = str(s.get("op") or "")
+    if not accepts or not op:
+        raise HTTPException(status_code=422, detail="This artifact takes no drops")
+    me = await mantle.get_artifact(artifact_id, token=token)
+    if (me or {}).get("state") == "archived":
+        raise HTTPException(status_code=409, detail="An archived artifact takes no drops")
+    keep: List[str] = []
+    refused: List[str] = []
+    for aid in _ids(body):
+        if aid == artifact_id or aid == str((me or {}).get("root_id") or ""):
+            continue
+        item = await mantle.get_artifact(aid, token=token)
+        if item is not None and accepted(str(item.get("content_type") or ""), accepts):
+            keep.append(aid)
+        else:
+            refused.append(aid)
+    out: dict = {"accepted": keep, "refused": refused, "accepts": accepts}
+    if not keep:
+        return out
+    payload: dict = {"artifacts": keep}
+    if (body or {}).get("workspace_id"):
+        payload["workspace_id"] = str(body["workspace_id"])
+    out["result"] = await run_op(op, payload)
+    return out
+
+
+async def add_members(mantle: Any, container_id: str, body: dict, token: Optional[str]) -> dict:
+    """Adds each of `artifacts` to `container_id` as a member."""
+    added: List[str] = []
+    for aid in [str(a) for a in (body or {}).get("artifacts") or [] if a]:
+        await mantle.post("/artifacts", {"container_id": container_id, "source_artifact_id": aid},
+                          token=token)
+        added.append(aid)
+    return {"added": added}

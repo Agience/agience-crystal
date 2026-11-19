@@ -19,6 +19,13 @@ minutes, no widening. Origin lists the hops it allows (Crystal to each persona) 
 a refused hop reaches nothing. A grant key, a
 platform service token and any token Crystal cannot read pass as before; the persona or Mantle
 verifies them. Origin's sign-in bounds are honoured (`prism.trust.not_before`).
+
+Each piece manages itself and invokes its children (FR-007): a workflow run on a delegation
+narrowed to Crystal exchanges it at Origin for each step (`child`, the same token endpoint with
+`resource` = the step and `parent` = the workflow). Origin answers only when the workflow holds
+Invoke on the step, with a token acting as the step, narrowed to Crystal, that reaches what the
+step holds grants on and nothing else. The step runs on that token: its Mantle reads on its own
+server delegation, its persona hop from it.
 """
 from __future__ import annotations
 
@@ -48,12 +55,23 @@ def _verify_origin(token: str) -> Optional[dict]:
         return None
 
 
+def _acts_for_child(claims: dict, aud: str) -> bool:
+    """Is `claims` a child's token, its parent artifact acting through persona `aud` (FR-007)?"""
+    act, hop = claims.get("act") or {}, claims.get("hop") or {}
+    return (isinstance(act, dict) and isinstance(hop, dict) and hop.get("kind") == "artifact"
+            and hop.get("from") == aud and bool(claims.get("artifact"))
+            and bool(act.get("sub")) and act.get("sub") == hop.get("parent")
+            and (act.get("act") or {}).get("sub") == aud)
+
+
 def _narrowed_to(claims: dict) -> Optional[str]:
-    """The persona an Origin delegation is narrowed to, or None."""
+    """The persona an Origin delegation is narrowed to, or None: the persona itself acting, or a
+    parent artifact acting through it for a child (`_acts_for_child`)."""
     aud = claims.get("aud")
     act = (claims.get("act") or {}).get("sub")
     scopes = str(claims.get("scope") or "").split()
-    if (claims.get("principal_type") == "delegation" and isinstance(aud, str) and aud == act
+    if (claims.get("principal_type") == "delegation" and isinstance(aud, str)
+            and (aud == act or _acts_for_child(claims, aud))
             and f"persona:{aud}" in scopes
             and all(s.startswith(f"persona:{aud}") for s in scopes)):
         return aud
@@ -165,6 +183,29 @@ async def hop(narrowed: str, slug: str) -> Optional[str]:
     return tok
 
 
+_CHILDREN: Dict[Tuple[str, str, str], Tuple[str, float]] = {}
+
+
+async def child(narrowed: str, parent: str, step: str) -> Optional[str]:
+    """The token `step` runs on, exchanged at Origin from Crystal's narrowed delegation
+    `narrowed` with `parent` running, or None (the parent holds no Invoke on the step, or Crystal
+    holds no key)."""
+    held = _CHILDREN.get((narrowed, parent, step))
+    if held and held[1] > time.time():
+        return held[0]
+    assertion = _client_assertion(narrowed)
+    if not assertion:
+        return None
+    tok = await _post_token_exchange({
+        "grant_type": TOKEN_EXCHANGE, "subject_token": narrowed,
+        "subject_token_type": ACCESS_TOKEN, "resource": step, "parent": parent,
+        "client_id": CRYSTAL_CLIENT_ID, "client_assertion_type": JWT_BEARER,
+        "client_assertion": assertion})
+    if tok:
+        _CHILDREN[(narrowed, parent, step)] = (tok, time.time() + 240)
+    return tok
+
+
 @dataclass
 class Caller:
     raw: str
@@ -188,6 +229,22 @@ class Caller:
         if self.narrowed == CRYSTAL:
             return await hop(self.raw, slug)
         return await self.for_persona(slug)
+
+    @property
+    def invokes_children(self) -> bool:
+        """Does this caller exchange at Origin for each child it invokes (an Origin delegation
+        narrowed to Crystal)?"""
+        return self.claims is not None and self.narrowed == CRYSTAL
+
+    async def for_child(self, parent: str, step: str) -> Optional["Caller"]:
+        """The caller `step` runs as, `parent` invoking it, or None (Origin refused)."""
+        if not self.invokes_children:
+            return None
+        tok = await child(self.raw, parent, step)
+        claims = _verify_origin(tok) if tok else None
+        if claims is None or _narrowed_to(claims) != CRYSTAL:
+            return None
+        return Caller(raw=tok, claims=claims, narrowed=CRYSTAL)
 
     async def for_mantle(self) -> Optional[str]:
         """The token to call Mantle on for this caller, or None (refused)."""

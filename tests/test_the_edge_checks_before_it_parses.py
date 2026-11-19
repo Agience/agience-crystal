@@ -74,7 +74,7 @@ def edge(tmp_path, monkeypatch):
             calls.append(("create", content_type))
             return {"ok": True}
 
-        async def dispatch(self, artifact_id, op_name, body, token, persona_token=None):
+        async def dispatch(self, artifact_id, op_name, body, token, persona_token=None, caller=None):
             calls.append(("op", artifact_id, op_name))
             return {"ok": True}
 
@@ -208,3 +208,12 @@ def test_the_registry_takes_crystal_s_delegation_and_no_client_s_token(edge, pat
     client, tokens, _ = edge
     assert client.get(path, headers=_auth(tokens["crystal"])).status_code == 200
     assert client.get(path, headers=_auth(tokens["mcp"])).status_code == 401
+
+
+def test_create_reads_the_content_type_from_the_context_when_the_body_has_none(edge):
+    client, tokens, calls = edge
+    r = client.post("/create", json={"context": json.dumps({"content_type": "text/markdown"})},
+                    headers=_auth(tokens["crystal"]))
+    assert r.status_code == 200 and calls[-1] == ("create", "text/markdown")
+    r = client.post("/create", json={"context": "{}"}, headers=_auth(tokens["crystal"]))
+    assert r.status_code == 400

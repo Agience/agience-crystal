@@ -67,6 +67,34 @@ class MantleClient:
         r.raise_for_status()
         return bool(r.json().get("allowed"))
 
+    async def grant(self, grant_id: str, *, token: Optional[str] = None) -> Optional[dict]:
+        """One grant row, as Mantle shows it to its grantee, its granter or the resource's
+        admin (`GET /grants/{id}`); None when the caller is none of those."""
+        r = await self._client.get(f"/grants/{grant_id}", headers=self._headers(token))
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    async def listed(self, content_type: str, *, action: str = "read",
+                     token: Optional[str] = None) -> list:
+        """Every artifact of `content_type` the caller may perform `action` on
+        (`GET /artifacts/visible`), read a page at a time until Mantle says there is no more."""
+        out: list = []
+        offset = 0
+        while True:
+            r = await self._client.get("/artifacts/visible",
+                                       params={"content_type": content_type, "action": action,
+                                               "limit": 1000, "offset": offset},
+                                       headers=self._headers(token))
+            r.raise_for_status()
+            page = r.json()
+            items = page.get("items", []) if isinstance(page, dict) else list(page or [])
+            out.extend(items)
+            if not (isinstance(page, dict) and page.get("has_more")) or not items:
+                return out
+            offset += len(items)
+
     async def platform_operators(self, *, token: Optional[str] = None) -> list:
         """Every operator the platform provides, the persona tool it runs, and whether the caller
         may invoke it (`GET /artifacts/platform-operators`)."""
@@ -83,6 +111,42 @@ class MantleClient:
         r.raise_for_status()
         page = r.json()
         return page.get("items", []) if isinstance(page, dict) else list(page or [])
+
+    async def children(self, artifact_id: str, *, state: str = "live",
+                       token: Optional[str] = None) -> list:
+        """Every member of the container in `state` the caller may read, in the container's
+        order, read a page at a time until Mantle says there is no more."""
+        out: list = []
+        offset = 0
+        while True:
+            r = await self._client.get(f"/artifacts/{artifact_id}/children",
+                                       params={"state": state, "limit": 1000, "offset": offset},
+                                       headers=self._headers(token))
+            r.raise_for_status()
+            page = r.json()
+            items = page.get("items", []) if isinstance(page, dict) else list(page or [])
+            out.extend(items)
+            if not (isinstance(page, dict) and page.get("has_more")) or not items:
+                return out
+            offset += len(items)
+
+    async def visible(self, content_type: str, *, token: Optional[str] = None) -> list:
+        """Every artifact of `content_type` the caller may act on, oldest first, a page at a time
+        until Mantle says there is no more."""
+        out: list = []
+        offset = 0
+        while True:
+            r = await self._client.get("/artifacts/visible",
+                                       params={"order": "created", "content_type": content_type,
+                                               "limit": 1000, "offset": offset},
+                                       headers=self._headers(token))
+            r.raise_for_status()
+            page = r.json()
+            items = page.get("items", []) if isinstance(page, dict) else list(page or [])
+            out.extend(items)
+            if not (isinstance(page, dict) and page.get("has_more")) or not items:
+                return out
+            offset += len(items)
 
     async def search(self, body: dict, *, token: Optional[str] = None) -> dict:
         """Mantle's retrieval endpoint, reached by the dispatcher's `search` verb.

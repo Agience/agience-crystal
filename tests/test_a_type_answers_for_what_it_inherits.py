@@ -119,3 +119,14 @@ def test_a_type_nothing_declares_is_an_artifact_and_answers_for_it():
     assert {"read", "update", "delete"} <= set(registry.operations_of("application/vnd.agience.lead+json"))
     assert [td.content_type for td in registry._lineage("application/zip")] == ["application/*", "*/*"]
     assert [td.content_type for td in registry._lineage("text/x-rst")] == ["text/*", "*/*"]
+
+
+def test_a_wildcard_leaves_out_what_its_own_not_for_names():
+    """Which types a category wildcard does not cover is the wildcard's definition, not code."""
+    registry = TypeRegistry()
+    registry.register({"content_type": "*/*", "operations": {"read": {}}})
+    registry.register({"content_type": "text/*", "inherits": ["*/*"], "not_for": ["text/x-*"]})
+    assert [td.content_type for td in registry._lineage("text/x-rst")] == ["*/*"]
+    assert [td.content_type for td in registry._lineage("text/csv")] == ["text/*", "*/*"]
+    registry.register({"content_type": "application/*", "inherits": ["*/*"]})
+    assert [td.content_type for td in registry._lineage("application/x+json")] == ["application/*", "*/*"]

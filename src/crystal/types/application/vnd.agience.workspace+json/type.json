@@ -4,7 +4,7 @@
   "inherits": [
     "application/vnd.agience.collection+json"
   ],
-  "description": "Agience Workspace — a Collection (and therefore an Artifact) that FACET loads into the editing view. The ONLY things that make it a workspace are the `bindings` context (named role links FACET reads) and the dedicated viewer. It names the collection type in `inherits` for read/update/delete/export and declares one operation of its own, `create`, which stamps the workspace content_type and seeds default bindings.",
+  "description": "Agience Workspace — a Collection (and therefore an Artifact) that FACET loads into the editing view. The ONLY things that make it a workspace are the `bindings` context (named role links FACET reads) and the dedicated viewer. It names the collection type in `inherits` for read/update/delete/export and declares two operations of its own: `create`, which stamps the workspace content_type and seeds default bindings, and `invites`, the invites made for the caller (the Inbox shows them).",
   "context_schema": {
     "bindings": {
       "type": "object",
@@ -57,7 +57,19 @@
         { "event": "artifact.created", "phase": "after" }
       ],
       "observe": { "enabled": true, "transports": ["sse", "websocket"] }
+    },
+    "invites": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": { "kind": "native", "target": "grant_invite.offered" }
     }
+  },
+  "naming": { "new": "New workspace" },
+  "kept": {
+    "which": "first_made",
+    "refuses": ["trash", "delete"],
+    "detail": "Your Inbox is not trashed or deleted.",
+    "mark": "inbox"
   },
   "ui": {
     "id": "workspace",
@@ -85,5 +97,8 @@
     "viewer": "workspace",
     "default_depth": 2,
     "max_depth": 5
+  },
+  "view": {
+    "tell_apart": { "by": "made", "unnamed": "New workspace" }
   }
 }

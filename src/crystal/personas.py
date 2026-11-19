@@ -47,8 +47,13 @@ class PersonaGateway:
                                 detail=f"The {slug} server is not running (not registered with the gateway)")
         return rec.endpoint
 
+    def addressed(self, slug: str) -> str:
+        """The persona a call to `slug` reaches: Iris for a server a person added (by its
+        artifact id), else `slug`. The delegation a call carries is the one narrowed to it."""
+        return RELAY if self.topology.resolve(slug) is None and _UUID.match(slug or "") else slug
+
     async def _call(self, slug: str, method: str, params: dict, token: Optional[str]) -> Any:
-        if self.topology.resolve(slug) is None and _UUID.match(slug or ""):
+        if self.addressed(slug) != slug:
             return await self._relay(slug, method, params, token)
         endpoint = self._endpoint(slug)
         try:

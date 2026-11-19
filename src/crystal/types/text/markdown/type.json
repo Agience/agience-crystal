@@ -9,6 +9,14 @@
     "text/*"
   ],
   "description": "Markdown text",
+  "view": {
+    "apart": {
+      "closed": {
+        "label": "Closed",
+        "when": { "field": "content", "line": "^Status:(.*)$", "matches": "(?i)^closed\\b" }
+      }
+    }
+  },
   "ui": {
     "version": 1,
     "label": "Markdown",

@@ -5,6 +5,26 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-11-19
+
+### Added
+- Views run as view-type artifacts: Crystal saves and runs the view a type declares, gathers produced members into sections, and returns the actions a type locks.
+- `/types/visible`, `/types/name` and `/marks`: the types a caller can see, the name a create would take (without writing it), and marks named as each type declares. The web app's workspace list reads these.
+- Each person's recents are kept as links.
+- A run writes its run artifact, edged to its workflow.
+- Invite artifacts are recorded from Origin's row, with an inbox operation; accept and decline name the Origin session.
+- Crystal pushes operator definitions into the platform operators, and a push names its failure.
+
+### Changed
+- A workflow runs each step as the step: it holds its inline steps' grants, a nested step holds its own, a step reads its operator on the run's token when the workflow holds invoke only, and a step hops to its persona on the run's delegation.
+- A workflow's links are read on its own token and listed on the run's token and its own.
+- Types: the root type declares the fields every artifact has, types say their context is readable, `/types/all` lists exact types before wildcards and carries the drop block a type inherits, a wildcard names the types it does not cover, and the text wildcard type is not creatable.
+- Creates and updates: the type is read from the context, link fields are checked against their vocabulary before a create is named, what a type declares kept is kept (including a blanked title), and an untyped body comes back as sent.
+- Refusals keep the store's and the upstream's detail.
+- A share's grants are marked as the types declare.
+- Search ranks what Mantle reads.
+- The issuer type uses generic identity provider wording.
+
 ## [0.2.6] - 2026-11-10
 
 ### Changed

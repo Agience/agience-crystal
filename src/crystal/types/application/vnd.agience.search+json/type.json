@@ -2,7 +2,12 @@
   "content_type": "application/vnd.agience.search+json",
   "version": 1,
   "inherits": ["application/json"],
-  "description": "A search flavor — an invokable artifact that runs a search strategy over the caller's authorized candidate set. The standard flavor runs the open RRF search in-core; premium flavors (e.g. Beacon) dispatch to an external server and may require an entitlement.",
+  "description": "A Search — how a recall ranks, how many hits it returns and where it looks. Crystal runs it: Mantle answers what the caller may read, and the Search orders it.",
+  "context_schema": {
+    "scope": { "description": "collection ids the recall looks in; empty means everything the caller may read", "index": ["lexical"] },
+    "size": { "description": "how many hits the recall returns", "index": [] },
+    "rank": { "description": "ordered rank keys: title (an exact title, then one the query begins), rarity (rarest matched words first), own (the caller's own artifacts), coverage (more matched words), recency", "index": ["lexical"] }
+  },
   "ui": {
     "label": "Search",
     "icon": "search",
@@ -15,7 +20,7 @@
       "requires_grant": "invoke",
       "dispatch": {
         "kind": "native",
-        "target": "services.search_flavors.run_search"
+        "target": "search.run"
       },
       "input_schema": {
         "type": "object",

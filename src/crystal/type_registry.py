@@ -12,6 +12,7 @@ the gateway holds the live registry. **Mantle never sees types** — it stores a
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import logging
 from dataclasses import dataclass, field
@@ -36,7 +37,7 @@ def normalize_ct(content_type: str) -> str:
 @dataclass(frozen=True)
 class OperationSpec:
     name: str
-    kind: str                      # dispatch.kind: mcp_tool | native | artifact_crud
+    kind: str                      # dispatch.kind: mcp_tool | native | artifact_crud | workflow | origin_session
     target: Optional[str]          # dispatch.target — "persona.tool", the flat form
     #: The referential form every shipped mcp_tool descriptor actually uses. A value may be a
     #: literal ("lumen") or a `$.`-rooted path resolved per call against the artifact and the
@@ -100,6 +101,15 @@ def parse_type_def(definition: dict, *, server: Optional[str] = None) -> Optiona
         server=server,
         raw=definition,
     )
+
+
+def not_covered(wildcard: Optional[TypeDefinition], content_type: str) -> bool:
+    """Whether `content_type` is one the category wildcard names in its `not_for` patterns."""
+    raw = wildcard.raw if wildcard is not None and isinstance(wildcard.raw, dict) else {}
+    patterns = raw.get("not_for")
+    if not isinstance(patterns, list):
+        return False
+    return any(isinstance(p, str) and fnmatch.fnmatchcase(content_type, p.lower()) for p in patterns)
 
 
 class TypeRegistry:
@@ -176,9 +186,9 @@ class TypeRegistry:
         ending at the root `*/*` (Artifact) that every type inherits from.
 
         A type nothing declares is still an artifact: its lineage is its category's wildcard
-        (`text/*`), then the root. `application/*` (File) is a file format's category only, so an
-        Agience or `+json` data type nothing declares goes straight to the root, as the web app
-        resolves it (`registry/content-types.ts`)."""
+        (`text/*`), then the root. A wildcard names in `not_for` the types of its category it does
+        not cover (`application/*`, File, leaves out Agience and `+json` data types); those go
+        straight to the root, as the web app resolves them (`registry/content-types.ts`)."""
         out: List[TypeDefinition] = []
         seen = set()
 
@@ -199,11 +209,9 @@ class TypeRegistry:
         walk(content_type, 0)
         ct = normalize_ct(content_type)
         if not out and "/" in ct:
-            major = ct.split("/", 1)[0]
-            data = major == "application" and (ct.startswith("application/vnd.agience.")
-                                               or ct.endswith("+json"))
-            if not data:
-                walk(f"{major}/*", 0)
+            wildcard = f"{ct.split('/', 1)[0]}/*"
+            if not not_covered(self.resolve(wildcard), ct):
+                walk(wildcard, 0)
         walk(ROOT_TYPE, 0)
         return out
 
