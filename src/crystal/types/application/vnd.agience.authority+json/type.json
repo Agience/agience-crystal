@@ -83,7 +83,7 @@
   },
   "ui": {
     "id": "authority",
-    "label": "Platform Authority",
+    "label": "Authority",
     "icon": "shield-check",
     "color": "#6366f1",
     "badge_class": "bg-indigo-100 text-indigo-800",

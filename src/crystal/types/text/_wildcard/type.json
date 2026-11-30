@@ -25,7 +25,7 @@
     "default_mode": "floating",
     "default_state": "edit",
     "is_container": false,
-    "creatable": true,
+    "creatable": false,
     "viewer": null,
     "layout": [
       {

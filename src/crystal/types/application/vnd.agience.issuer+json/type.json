@@ -4,7 +4,8 @@
   "inherits": [
     "application/json"
   ],
-  "description": "A trusted token issuer. The same primitive the platform Authority is built from (issuer URL + a key set) — generalized so external OIDC IdPs (Entra/Auth0/Okta) and, in time, the platform's own service anchors are all governable artifacts rather than env config. The verifier resolves its whole trust set from these artifacts. ONLY issuer artifacts created by the platform system principal are trusted — Mantle's create endpoint is label-blind, so the content-type alone never confers trust (that would let any user mint a trusted IdP). Adding/rotating an issuer is therefore a privileged, audited artifact edit.",
+  "readable_context": true,
+  "description": "A trusted token issuer. The same primitive the platform Authority is built from (issuer URL + a key set) — generalized so external OIDC identity providers and, in time, the platform's own service anchors are all governable artifacts rather than env config. The verifier resolves its whole trust set from these artifacts. ONLY issuer artifacts created by the platform system principal are trusted — Mantle's create endpoint is label-blind, so the content-type alone never confers trust (that would let any user mint a trusted IdP). Adding/rotating an issuer is therefore a privileged, audited artifact edit.",
   "context_schema": {
     "title": {
       "type": "string",
@@ -67,7 +68,7 @@
   },
   "ui": {
     "id": "issuer",
-    "label": "Trusted Issuer",
+    "label": "Trusted issuer",
     "icon": "key-round",
     "color": "#0ea5e9",
     "badge_class": "bg-sky-100 text-sky-800",

@@ -1,0 +1,15 @@
+{
+  "content_type": "application/vnd.agience.comment.correction+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "A correction of an earlier comment, linked to it by a corrects edge.",
+  "fields": {
+    "corrects": {
+      "type": "reference",
+      "required": true,
+      "immutable": true
+    }
+  }
+}

@@ -22,7 +22,7 @@ import functools
 import json
 import logging
 import time
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 
 from crystal.mantle_client import MantleGatewayClient, is_uuid_like
 from crystal.relay_manager import RelayManager
@@ -124,6 +124,7 @@ class UniversalMCPGatewayMiddleware:
         local_persona_slugs: set[str],
         relay_manager: Optional[RelayManager] = None,
         user_id_resolver: Optional[Callable[[dict], Optional[str]]] = None,
+        invoke_checker: Optional[Callable[[dict, str], Awaitable[bool]]] = None,
     ) -> None:
         self._app = inner_app
         self._map = persona_map
@@ -134,6 +135,10 @@ class UniversalMCPGatewayMiddleware:
         # inbound bearer token. Required for relay dispatch (the manager keys
         # active sessions by user). Tests inject a stub.
         self._user_id_resolver = user_id_resolver
+        # `invoke_checker(scope, server_id)` is True when the caller holds Invoke on the relay
+        # server artifact (its owner, or a principal it was shared with). Without it, a relay
+        # call reaches only the caller's own socket.
+        self._invoke_checker = invoke_checker
 
     async def __call__(self, scope: dict, receive: object, send: object) -> None:
         if scope.get("type") != "http":
@@ -232,12 +237,25 @@ class UniversalMCPGatewayMiddleware:
                     {"error": "Relay dispatch requires an authenticated user"},
                 )
                 return
+            shared = False
+            if self._invoke_checker is not None:
+                try:
+                    shared = await self._invoke_checker(scope, first)
+                except Exception as exc:                              # noqa: BLE001
+                    log.warning("Relay Invoke check failed: server=%s (%s)",
+                                   first, type(exc).__name__)
+                    shared = False
+                if not shared:
+                    # Not shared with this caller: the server is not theirs to see.
+                    await _send_json_status(send, 404, {"error": "Unknown server_id"})
+                    return
             await _proxy_via_relay(
                 scope=scope, receive=receive, send=send,
                 relay_manager=self._relay_manager,
                 user_id=user_id,
                 server_id=first,
                 mcp_server=mcp_server,
+                shared=shared,
             )
             return
 
@@ -264,8 +282,12 @@ async def _proxy_via_relay(
     user_id: str,
     server_id: str,
     mcp_server: dict,
+    shared: bool = False,
 ) -> None:
-    """Forward the inbound MCP request through the user's relay WebSocket session.
+    """Forward the inbound MCP request through the relay WebSocket session serving `server_id`.
+
+    `shared` is True once the caller's Invoke on the server was checked: the request then goes
+    down the owner's socket. Otherwise it goes only down a socket of the caller's own.
 
     `mcp_server` is the artifact's `context.mcp_server` block. Its
     `local_server_id` field (when present) lets the desktop runtime route to
@@ -297,6 +319,7 @@ async def _proxy_via_relay(
         payload = await relay_manager.forward_mcp_request(
             user_id=user_id,
             server_id=server_id,
+            shared=shared,
             method=method,
             path=path,
             headers=headers,

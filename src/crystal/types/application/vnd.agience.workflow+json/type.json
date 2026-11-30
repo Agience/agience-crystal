@@ -1,0 +1,21 @@
+{
+  "content_type": "application/vnd.agience.workflow+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "The statuses work items move through and the transitions between them. Each status names its category (todo, in-progress or done). Each transition names from, to, and its conditions, validators, required fields and post-functions.",
+  "fields": {
+    "statuses": {
+      "type": "list",
+      "required": true
+    },
+    "transitions": {
+      "type": "list",
+      "required": true
+    }
+  },
+  "edges": {
+    "governs": []
+  }
+}

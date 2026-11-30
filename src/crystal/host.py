@@ -312,6 +312,32 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         sub = claims.get("sub")
         return str(sub) if sub else None
 
+    from crystal.mantle import MantleClient as _MantleClient
+
+    _relay_mantle = _MantleClient(_config.MANTLE_URI)
+    if _relay_manager.registry is None:
+        from crystal.caller_token import _exchange_for_crystal
+        from crystal.relay_registry import MantleRelayRegistry
+        _relay_manager.registry = MantleRelayRegistry(_relay_mantle, _exchange_for_crystal)
+
+    async def _relay_invoke_allowed(scope: dict, server_id: str) -> bool:
+        """Does the caller hold Invoke on relay server `server_id`? Mantle answers on the
+        caller's own Mantle token (the Crystal delegation exchanged at Origin); a refusal or a
+        failure is False, which the middleware renders as 404."""
+        raw = ""
+        for k, v in scope.get("headers") or []:
+            if k.lower() == b"authorization":
+                raw = v.decode("latin-1", errors="ignore")
+                break
+        if not raw.lower().startswith("bearer "):
+            return False
+        from crystal import caller_token
+        try:
+            token = await caller_token.for_mantle(raw[7:].strip())
+        except Exception:                                             # noqa: BLE001
+            return False
+        return await _relay_mantle.my_access(server_id, "invoke", token=token)
+
     app.add_middleware(
         UniversalMCPGatewayMiddleware,
         persona_map=_persona_map,
@@ -319,6 +345,7 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         local_persona_slugs=_persona_slugs(personas),
         relay_manager=_relay_manager,
         user_id_resolver=_resolve_user_id_from_scope,
+        invoke_checker=_relay_invoke_allowed,
     )
 
     # -- Relay WebSocket endpoint — desktop runtime connects here ------------
@@ -357,7 +384,7 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         if not user_id:
             await websocket.close(code=4401, reason="Token missing sub")
             return
-        session = await _relay_manager.connect(websocket, user_id=str(user_id))
+        session = await _relay_manager.connect(websocket, user_id=str(user_id), token=token)
         try:
             while True:
                 envelope = await websocket.receive_json()

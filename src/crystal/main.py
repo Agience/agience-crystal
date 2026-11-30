@@ -18,15 +18,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import asyncio
 
-from crystal import config
-from crystal.dispatcher import Dispatcher
+from crystal import config, drop
+import httpx
+
+from crystal.dispatcher import Dispatcher, _upstream
 from crystal.events import EventDescriberDriver, mantle_ws_url
 from crystal.identity import CrystalIdentity, load_trust_anchors, verify_service_token
 from crystal.mantle import MantleClient
@@ -163,6 +165,10 @@ async def lifespan(app: FastAPI):
     app.state.topology = Topology()
     # Crystal service identity (optional) — enables event-driven describers.
     app.state.identity = CrystalIdentity.load(config.KEYS_DIR, config.ORIGIN_URI)
+    # Origin's sign-in bounds are polled from the start, so the first signed-in call does not
+    # wait on Origin's first answer (`prism.trust.not_before`).
+    from prism.trust import not_before
+    not_before.shared()
     # Trust anchors for verifying service tokens on gateway-internal endpoints
     # (/register, /embed). Empty {} when no manifest (dev) → those endpoints open.
     app.state.trust_anchors = load_trust_anchors(config.KEYS_DIR)
@@ -426,16 +432,24 @@ async def list_all_types(request: Request):
     AUTHENTICATED, MATCHING `/resolve`, WHICH READS THE SAME REGISTRY. The gateway answers on the
     public edge, and the registry names every persona's operation targets; its one browser caller
     hydrates after sign-in and sends the user's token. `_require_reader` states the rule.
+
+    THE ORDER IS THE MATCHING ORDER. Exact types come before wildcards (`text/*`), each run by
+    name, so a client that takes the first entry matching a MIME takes the most specific one and
+    keeps the list as served.
     """
     _require_reader(request)
     types = []
-    for content_type in app.state.types.known():
+    for content_type in sorted(app.state.types.known(), key=lambda ct: (ct.endswith("/*"), ct)):
         td = app.state.types.resolve(content_type)
         if td is None:
             continue
+        definition = td.raw
+        drops = drop.spec(app.state.types, content_type)
+        if drops and isinstance(definition, dict):
+            definition = {**definition, "drop": drops}
         types.append({
             "content_type": td.content_type,
-            "definition": td.raw,
+            "definition": definition,
             "server": td.server,
         })
     if not types:
@@ -446,14 +460,69 @@ async def list_all_types(request: Request):
     return {"types": types}
 
 
+#: A caller identity before anything is read from the request: an anonymous call is 401, never a
+#: query error (422) or an answer (200).
+SIGNED_IN = [Depends(_require_bearer)]
+
+
+@app.get("/marks", dependencies=SIGNED_IN)
+async def name_marks(request: Request, content_type: str):
+    """`{marks: {id: marks}}`: how each artifact of `content_type` the caller can reach is told
+    apart from others listed under the same name, as the type declares (`crystal/marks.py`)."""
+    from crystal import caller_token, marks
+    caller = await caller_token.resolve(_require_bearer(request))
+    docs = await app.state.mantle.visible(content_type,
+                                          token=await caller_token.for_mantle(caller.raw))
+    user_id = (caller.claims or {}).get("sub")
+    return {"marks": marks.marks_for(app.state.types, content_type, docs, user_id)}
+
+
+@app.get("/types/visible", dependencies=SIGNED_IN)
+async def list_visible_of_type(request: Request, content_type: str):
+    """Every artifact of `content_type` the caller may act on, oldest first, as Mantle lists them,
+    with what the type declares about them added: each kept one marked (`kept`), and the ops it
+    refuses on those taken out of their `allowed_actions`."""
+    from crystal import caller_token, kept
+    caller = await caller_token.resolve(_require_bearer(request))
+    token = await caller_token.for_mantle(caller.raw)
+    try:
+        docs = await app.state.mantle.visible(content_type, token=token)
+    except httpx.HTTPStatusError as e:
+        raise _upstream(e) from e
+    docs = await kept.mark(app.state.mantle, app.state.types, content_type, docs, token)
+    return {"items": docs, "total": len(docs), "has_more": False}
+
+
+@app.post("/types/name", dependencies=SIGNED_IN)
+async def name_a_create(request: Request, body: dict = Body(default_factory=dict)):
+    """The create `body` as its type names it: with a title and name when its writer named it
+    nowhere and the type declares one (`crystal/titles.py`), else as sent. It writes nothing: the
+    caller makes what it names in its own session at Mantle (a top-level artifact is its person's
+    own root change). A body with no type has nothing declared, and comes back as sent."""
+    from crystal import caller_token, titles
+    content_type = (body or {}).get("content_type") or (
+        titles.context_dict((body or {}).get("context")) or {}).get("content_type")
+    if not content_type:
+        return {k: v for k, v in (body or {}).items() if k != "beside"}
+    caller = await caller_token.resolve(_require_bearer(request))
+    try:
+        return await titles.name_new(app.state.mantle, app.state.types, content_type, dict(body),
+                                     await caller_token.for_mantle(caller.raw))
+    except httpx.HTTPStatusError as e:
+        raise _upstream(e) from e
+
+
 @app.post("/create")
 async def create_artifact(request: Request, body: dict = Body(default_factory=dict)):
     """Create a new artifact. Resolves `content_type` (from the body) to its
     `create` operation and routes it: native → Mantle's top-level container
     primitive, artifact_crud → child insert into `container_id`, mcp_tool → the
     owning persona. Forwards the caller's bearer token so Mantle/personas enforce
-    access. content_type alone selects the op — there is no artifact yet."""
-    content_type = (body or {}).get("content_type")
+    access. content_type alone selects the op — there is no artifact yet; it is read from the
+    body, else from the body's context."""
+    from crystal.titles import context_dict
+    content_type = (body or {}).get("content_type") or (
+        context_dict((body or {}).get("context")) or {}).get("content_type")
     if not content_type:
         raise HTTPException(status_code=400, detail="body.content_type is required")
     from crystal import caller_token
@@ -473,7 +542,39 @@ async def run_operation(artifact_id: str, op_name: str, request: Request,
     caller = await caller_token.resolve(_require_bearer(request))
     return await app.state.dispatcher.dispatch(
         artifact_id, op_name, body, token=await caller_token.for_mantle(caller.raw),
-        persona_token=caller.for_persona_hop)
+        persona_token=caller.for_persona_hop, caller=caller)
+
+
+@app.post("/crystals/activate")
+async def activate_crystal(request: Request, body: dict = Body(default_factory=dict)):
+    """The crystal junction for a prism: structure, then integrity, then capability reach.
+
+    The body is `{crystal, capabilities}`. A crystal with shape problems is refused 422 with
+    `{kind: "invalid-structure", problems}`; one whose claimed `sha256` is not what its structure
+    hashes to is refused 422 with `{kind: "integrity", problems}`. Otherwise the answer is the
+    crystal with its sha stamped, what its organons require, the reach of each requirement over
+    the advertised `capabilities`, the ones out of reach, and whether it activates."""
+    _require_bearer(request)
+    from crystal.crystal_model import capability_reach, crystal_sha, required_capabilities, validate
+    crystal = body.get("crystal")
+    if not isinstance(crystal, dict):
+        raise HTTPException(status_code=422, detail={"kind": "invalid-structure",
+                                                     "problems": ["crystal must be an object"]})
+    problems = validate(crystal)
+    if problems:
+        raise HTTPException(status_code=422, detail={"kind": "invalid-structure",
+                                                     "problems": problems})
+    actual = crystal_sha(crystal)
+    claimed = crystal.get("sha256")
+    if claimed is not None and claimed != actual:
+        raise HTTPException(status_code=422, detail={"kind": "integrity", "problems": [
+            "claimed sha256=%s but the structure hashes to %s" % (claimed, actual)]})
+    advertised = [c for c in body.get("capabilities") or [] if isinstance(c, str)]
+    requires = required_capabilities(crystal)
+    reach = capability_reach(requires, advertised)
+    missing = [m["required"] for m in reach if m["basis"] != "exact"]
+    return {"crystal": {**crystal, "sha256": actual}, "sha256": actual, "requires": requires,
+            "reach": reach, "missing": missing, "activates": not missing}
 
 
 @app.get("/personas")
@@ -491,7 +592,8 @@ async def read_persona_resource(slug: str, request: Request, body: dict = Body(d
     if not uri:
         raise HTTPException(status_code=400, detail="body.uri is required")
     from crystal import caller_token
-    token = await caller_token.for_persona(_require_bearer(request), slug)
+    token = await caller_token.for_persona(_require_bearer(request),
+                                           app.state.personas.addressed(slug))
     return await app.state.personas.read_resource(slug, uri, token)
 
 
@@ -502,7 +604,8 @@ async def call_persona_tool(slug: str, request: Request, body: dict = Body(defau
     if not name:
         raise HTTPException(status_code=400, detail="body.name is required")
     from crystal import caller_token
-    token = await caller_token.for_persona(_require_bearer(request), slug)
+    token = await caller_token.for_persona(_require_bearer(request),
+                                           app.state.personas.addressed(slug))
     # A tool the platform offers as an operator needs that operator's grant here too.
     await app.state.operator_gate.check(slug, name, token)
     return await app.state.personas.call_tool(slug, name, (body or {}).get("arguments") or {}, token)

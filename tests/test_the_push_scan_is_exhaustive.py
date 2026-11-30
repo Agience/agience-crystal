@@ -1,16 +1,10 @@
-"""The catalog push reads EVERY page, because both of its scans are find-then-create.
+"""The operator push reads EVERY page, because its index scan is find-then-create.
 
-`_list` used to read one page and its own docstring flagged the risk without closing it. A
-truncated read did not degrade gracefully here — it created a duplicate:
-
-* `_ensure_catalog` scans for the catalog collection and CREATES ONE when the scan comes back
-  without it, so a catalog past the first page produced a second catalog;
-* `_index` builds the operator-id → existing-artifact map the upsert depends on, so every operator
-  beyond the page was invisible and got RE-CREATED on every push — duplicates growing one set per
-  boot.
-
-Neither caller passed a `limit`, so both took mantle's default of 100. The failure is silent on
-both sides: the server answers correctly and the client stops reading.
+`_index` builds the operator-id to existing-artifact map the upsert depends on, so a truncated read
+would leave every operator past the page invisible and re-create it on every push. Mantle's default
+page is 100 rows, and the failure would be silent on both sides, so the scan follows `has_more`.
+The definitions live in the platform operators' collection, which Mantle seeds; the push never
+scans for it or creates it.
 """
 from __future__ import annotations
 
@@ -49,12 +43,11 @@ def test_every_page_is_read():
 
 
 def test_the_row_past_the_first_page_is_found():
-    """The defect stated as the thing it caused: the catalog sitting at row 300 was invisible, and
-    invisible meant a second catalog got created."""
+    """A row at 300 is read, so `_index` does not re-create an operator stored past page one."""
     rows = [{"id": "filler%d" % i, "name": "x"} for i in range(300)]
-    rows.append({"id": "the-catalog", "name": push_mod.CATALOG_COLLECTION_NAME})
+    rows.append({"id": "the-row", "name": "late"})
     out = _pusher(_FakeGet(rows, push_mod._PAGE))._list("/artifacts/visible")
-    assert any(r.get("name") == push_mod.CATALOG_COLLECTION_NAME for r in out)
+    assert any(r.get("id") == "the-row" for r in out)
 
 
 def test_a_bare_list_from_an_older_node_still_works():
@@ -80,19 +73,16 @@ def test_the_filter_is_preserved_across_pages():
     assert all(c.get("content_type") == "application/x-op" for c in get.calls), get.calls
 
 
-def test_a_catalog_past_the_first_page_is_not_duplicated():
-    """THE CONSEQUENCE, not the mechanism. The pagination tests above prove `_list` reads every
-    page; this proves the thing that made it matter — `_ensure_catalog` CREATES when its scan comes
-    back empty, so a truncated scan did not read less, it wrote more."""
-    rows = [{"id": "filler%d" % i, "name": "x"} for i in range(300)]
-    rows.append({"id": "the-catalog", "name": push_mod.CATALOG_COLLECTION_NAME})
-
+def test_the_definitions_go_into_the_platform_operators_collection(monkeypatch):
+    """The collection is the one Mantle seeds under the instance namespace; the push finds no
+    catalog and creates none."""
+    import uuid
+    from prism.trust import service_identity as si
+    ns = uuid.UUID("6f1c3a52-9b1e-4d8e-a1b2-0c0ffee00045")
+    monkeypatch.setattr(si, "get_instance_namespace", lambda: ns)
     posted = []
-    p = _pusher(_FakeGet(rows, push_mod._PAGE))
+    p = _pusher(lambda path, params=None: (_ for _ in ()).throw(AssertionError("no scan")))
     p._catalog_id = None
-    p._post = lambda path, body: posted.append((path, body)) or {"id": "a-second-catalog"}
-
-    found = p._ensure_catalog()
-    assert found == "the-catalog", (
-        "the catalog on page two was not found, so a second one was created: %r" % posted)
-    assert posted == [], "nothing should have been created: %r" % posted
+    p._post = lambda path, body: posted.append((path, body)) or {"id": "x"}
+    assert p._ensure_catalog() == str(uuid.uuid5(ns, "platform/platform-operators"))
+    assert posted == []

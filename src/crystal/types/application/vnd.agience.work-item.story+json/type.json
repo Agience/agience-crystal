@@ -1,0 +1,17 @@
+{
+  "content_type": "application/vnd.agience.work-item.story+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.work-item+json"
+  ],
+  "description": "Work told from its user's side: who wants what, and why.",
+  "fields": {
+    "kind": {
+      "type": "enum",
+      "values": [
+        "story"
+      ],
+      "required": true
+    }
+  }
+}

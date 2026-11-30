@@ -1,0 +1,21 @@
+{
+  "content_type": "application/vnd.agience.work-item.subtask+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.work-item+json"
+  ],
+  "description": "A piece of a larger work item. It names its parent, and links to it by a parent edge.",
+  "fields": {
+    "kind": {
+      "type": "enum",
+      "values": [
+        "subtask"
+      ],
+      "required": true
+    },
+    "parent": {
+      "type": "reference",
+      "required": true
+    }
+  }
+}

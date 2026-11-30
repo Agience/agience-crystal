@@ -1,0 +1,33 @@
+{
+  "content_type": "application/vnd.agience.view+json",
+  "version": 1,
+  "inherits": ["*/*"],
+  "description": "A saved view: a link to the container it views and the choices it is viewed with. Viewing it shows the container's members under those choices.",
+  "saved_view": {"link": "target", "name": "{title} view"},
+  "operations": {
+    "create": {
+      "enabled": true,
+      "requires_grant": "create",
+      "dispatch": { "kind": "native", "target": "saved_view.save" },
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target_id": { "type": "string" },
+          "container_id": { "type": "string" },
+          "name": { "type": "string" },
+          "choices": { "type": "object" }
+        },
+        "required": ["target_id"]
+      }
+    },
+    "view": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": { "kind": "native", "target": "saved_view.run" }
+    }
+  },
+  "ui": {
+    "label": "View",
+    "icon": "eye"
+  }
+}

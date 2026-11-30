@@ -77,3 +77,22 @@ def test_a_malformed_definition_never_reaches_a_client():
     assert registry.register({"no_content_type": True}) is False
     app.state.types = registry
     assert TestClient(app).get("/types/all").json() == {"types": []}
+
+
+def test_a_type_carries_the_drop_block_it_inherits():
+    """A client shows a drop zone from `drop`, so an inherited one reaches it on the heir."""
+    parent = {"content_type": "application/x-parent", "drop": {"accepts": ["*/*"], "op": "add",
+                                                               "label": "Drop to add"}}
+    child = {"content_type": "application/x-child", "inherits": ["application/x-parent"]}
+    body = _client_with(parent, child).get("/types/all").json()
+    got = {t["content_type"]: t["definition"].get("drop") for t in body["types"]}
+    assert got["application/x-child"]["label"] == "Drop to add"
+    assert got["application/x-parent"]["op"] == "add"
+
+
+def test_exact_types_come_before_wildcards_each_by_name():
+    """A client takes the first entry that matches, so the most specific comes first."""
+    defs = [{"content_type": ct} for ct in ("text/*", "text/plain", "application/*", "text/markdown")]
+    body = _client_with(*defs).get("/types/all").json()
+    assert [t["content_type"] for t in body["types"]] == [
+        "text/markdown", "text/plain", "application/*", "text/*"]

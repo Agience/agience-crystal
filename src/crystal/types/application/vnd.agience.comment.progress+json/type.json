@@ -1,0 +1,15 @@
+{
+  "content_type": "application/vnd.agience.comment.progress+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "What was done since the last note.",
+  "fields": {
+    "done": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    }
+  }
+}

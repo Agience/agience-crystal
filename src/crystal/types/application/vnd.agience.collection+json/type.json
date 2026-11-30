@@ -38,12 +38,28 @@
       ],
       "observe": { "enabled": true, "transports": ["sse", "websocket"] }
     },
+    "view": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": { "kind": "native", "target": "view.run" }
+    },
     "export": {
       "enabled": true,
       "requires_grant": "read",
       "dispatch": { "kind": "native", "target": "seed_provisioning.exporter.dispatch_export" }
+    },
+    "add": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": { "kind": "native", "target": "members.add" },
+      "input_schema": {
+        "type": "object",
+        "properties": { "artifacts": { "type": "array", "items": { "type": "string" } } },
+        "required": ["artifacts"]
+      }
     }
   },
+  "drop": { "accepts": ["*/*"], "op": "add", "label": "Drop to add" },
   "ui": {
     "label": "Collection",
     "icon": "package",
@@ -69,5 +85,8 @@
     "viewer": null,
     "default_depth": 2,
     "max_depth": 5
+  },
+  "view": {
+    "tell_apart": { "by": "place" }
   }
 }

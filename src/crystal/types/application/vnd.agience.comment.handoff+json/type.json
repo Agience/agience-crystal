@@ -1,0 +1,20 @@
+{
+  "content_type": "application/vnd.agience.comment.handoff+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "Work passed to another role, with what is next.",
+  "fields": {
+    "to": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "next": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    }
+  }
+}

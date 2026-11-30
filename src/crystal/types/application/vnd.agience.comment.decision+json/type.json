@@ -1,0 +1,20 @@
+{
+  "content_type": "application/vnd.agience.comment.decision+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "A decision taken, and who took it.",
+  "fields": {
+    "decided": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "by": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    }
+  }
+}

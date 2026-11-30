@@ -1,0 +1,19 @@
+{
+  "content_type": "application/vnd.agience.comment.question+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "A question the work needs answered, and whom it is for.",
+  "fields": {
+    "ask": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "for": {
+      "type": "text",
+      "immutable": true
+    }
+  }
+}

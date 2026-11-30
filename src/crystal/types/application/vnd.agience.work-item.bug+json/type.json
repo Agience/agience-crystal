@@ -1,0 +1,33 @@
+{
+  "content_type": "application/vnd.agience.work-item.bug+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.work-item+json"
+  ],
+  "description": "Something that does not work as it should. It says how to reproduce it, what was expected, what happened and where.",
+  "fields": {
+    "kind": {
+      "type": "enum",
+      "values": [
+        "bug"
+      ],
+      "required": true
+    },
+    "steps": {
+      "type": "text",
+      "required": true
+    },
+    "expected": {
+      "type": "text",
+      "required": true
+    },
+    "actual": {
+      "type": "text",
+      "required": true
+    },
+    "where": {
+      "type": "text",
+      "required": true
+    }
+  }
+}

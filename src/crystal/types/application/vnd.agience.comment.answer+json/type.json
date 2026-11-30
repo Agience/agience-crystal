@@ -1,0 +1,15 @@
+{
+  "content_type": "application/vnd.agience.comment.answer+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "The answer to a question comment, linked to it by an answers edge.",
+  "fields": {
+    "answers": {
+      "type": "reference",
+      "required": true,
+      "immutable": true
+    }
+  }
+}

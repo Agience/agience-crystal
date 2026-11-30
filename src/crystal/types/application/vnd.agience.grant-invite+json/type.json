@@ -4,45 +4,77 @@
   "inherits": [
     "application/json"
   ],
-  "description": "An invite to a resource, as Origin's ledger holds it and Mantle applies it. Invites are made at Origin, in the person's Origin session (the Share dialog); this type is not created here (John, 2026-11-10, BUG-017).",
+  "description": "An invite to a resource, recorded as an artifact. Origin makes the invite in the inviter's Origin session; this artifact records it in the inviter's container, from the invite's own grant row (resource, actions, expiry), and Origin lets the invitee read it. Accepting, declining and revoking change authority, so they are carried out in the person's own Origin session at the path each operation declares; the role applied is the one the invite records (FR-004).",
   "operations": {
     "create": {
-      "enabled": false,
+      "enabled": true,
       "requires_grant": "create",
-      "dispatch": { "kind": "native", "target": "grant_invite_service.create_invite" },
+      "dispatch": {
+        "kind": "native",
+        "target": "grant_invite.create"
+      },
       "audit": true,
       "emits": [
-        { "event": "invite.created", "phase": "after" }
+        {
+          "event": "invite.created",
+          "phase": "after"
+        }
       ]
     },
     "read": {
       "enabled": true,
       "requires_grant": "read",
-      "dispatch": { "kind": "artifact_crud" }
+      "dispatch": {
+        "kind": "artifact_crud"
+      }
     },
     "delete": {
       "enabled": true,
       "requires_grant": "delete",
-      "dispatch": { "kind": "native", "target": "grant_invite_service.revoke_invite" },
-      "emits": [
-        { "event": "invite.revoked", "phase": "after" }
-      ]
+      "dispatch": {
+        "kind": "artifact_crud"
+      }
     },
-    "claim": {
+    "accept": {
       "enabled": true,
       "requires_grant": "read",
-      "dispatch": { "kind": "native", "target": "grant_invite_service.claim_invite" },
-      "audit": true,
+      "dispatch": {
+        "kind": "origin_session",
+        "target": "/auth/me/authority/invites/{invite_id}/accept"
+      },
       "emits": [
-        { "event": "invite.claimed", "phase": "after" }
+        {
+          "event": "invite.accepted",
+          "phase": "after"
+        }
       ]
     },
-    "share": {
+    "decline": {
       "enabled": true,
       "requires_grant": "read",
-      "dispatch": { "kind": "native", "target": "grant_invite_service.generate_share_link" },
+      "dispatch": {
+        "kind": "origin_session",
+        "target": "/auth/me/authority/invites/{invite_id}/decline"
+      },
       "emits": [
-        { "event": "invite.shared", "phase": "after" }
+        {
+          "event": "invite.declined",
+          "phase": "after"
+        }
+      ]
+    },
+    "revoke": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": {
+        "kind": "origin_session",
+        "target": "/auth/me/authority/grants/{invite_id}/revoke"
+      },
+      "emits": [
+        {
+          "event": "invite.revoked",
+          "phase": "after"
+        }
       ]
     }
   },
@@ -51,12 +83,42 @@
     "icon": "link",
     "color": "#10b981",
     "badge_class": "bg-emerald-100 text-emerald-800",
-    "modes": [ "floating" ],
-    "states": [ "view" ],
+    "modes": [
+      "floating"
+    ],
+    "states": [
+      "view"
+    ],
     "default_mode": "floating",
     "default_state": "view",
     "is_container": false,
     "creatable": false,
     "viewer": null
+  },
+  "context_schema": {
+    "title": {
+      "type": "string",
+      "description": "Invite to the resource, by its title."
+    },
+    "invite_id": {
+      "type": "string",
+      "description": "The invite's grant id at Origin."
+    },
+    "resource_id": {
+      "type": "string",
+      "description": "The artifact the invite opens."
+    },
+    "resource_name": {
+      "type": "string",
+      "description": "The resource's title when the invite was recorded."
+    },
+    "actions": {
+      "type": "array",
+      "description": "The actions the invite grants, from its grant row."
+    },
+    "expires_at": {
+      "type": "string",
+      "description": "When the invite lapses."
+    }
   }
 }

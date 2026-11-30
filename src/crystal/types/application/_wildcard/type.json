@@ -6,6 +6,10 @@
     "*/*"
   ],
   "description": "Fallback for all unrecognised application/* types",
+  "not_for": [
+    "application/vnd.agience.*",
+    "application/*+json"
+  ],
   "ui": {
     "label": "File",
     "icon": "file",

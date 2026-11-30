@@ -1,0 +1,42 @@
+{
+  "content_type": "application/vnd.agience.rule-run+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "One run of an automation rule: its audit log entry. A run does not change.",
+  "fields": {
+    "rule": {
+      "type": "reference",
+      "required": true,
+      "immutable": true
+    },
+    "at": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "outcome": {
+      "type": "enum",
+      "values": [
+        "done",
+        "skipped",
+        "failed"
+      ],
+      "required": true,
+      "immutable": true
+    },
+    "detail": {
+      "type": "text",
+      "immutable": true
+    }
+  },
+  "edges": {
+    "of": [
+      "application/vnd.agience.rule+json"
+    ],
+    "on": [
+      "application/vnd.agience.work-item+json"
+    ]
+  }
+}

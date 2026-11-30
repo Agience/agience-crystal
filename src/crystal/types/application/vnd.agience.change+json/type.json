@@ -1,0 +1,40 @@
+{
+  "content_type": "application/vnd.agience.change+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "One change to one field of a work item, linked to it by an on edge: the item's history. A change does not change.",
+  "fields": {
+    "field": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "from": {
+      "immutable": true
+    },
+    "to": {
+      "immutable": true
+    },
+    "author": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "at": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "cause": {
+      "type": "text",
+      "immutable": true
+    }
+  },
+  "edges": {
+    "on": [
+      "application/vnd.agience.work-item+json"
+    ]
+  }
+}

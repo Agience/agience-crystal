@@ -5,15 +5,31 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-11-29
+
+### Added
+- Invites are artifacts. An invite sent to you is listed in your Inbox, and you accept or decline it from your own account.
+- Workflow runs are recorded. Each run writes a run artifact, linked to its workflow and kept in the workflow's Runs collection, which is created on the first run.
+
+### Changed
+- Collections with the same name are told apart, so the picker and the command palette can show a breadcrumb.
+- Search results put an exact title first, then titles that begin with what you typed.
+- Lists of what you may act on are read without bodies, so an artifact whose body cannot be opened no longer holds up the list.
+
+### Fixed
+- Workflow steps run with the access their workflow was given, including steps that call a persona.
+- A new artifact is named even when the app that wrote it gave it no name.
+- Your Inbox cannot be moved to the Trash.
+
 ## [0.2.6] - 2026-11-10
 
 ### Changed
-- The gateway runs a workflow's steps (John, 2026-11-10, BUG-048). A step served by another persona never ran, on a timer's firing or on "Run now": Lumen handed each step to the gateway, but a request reaches Lumen through the gateway as a hop's result, which Origin never exchanges again. A `workflow` dispatch kind now runs each step as its operator's own invoke, on the caller's own delegation, by one hop to the persona that serves it, with the step semantics Lumen had (`$.previous`, `$.steps.<name>`, `@link.<name>`, a step answering an error fails the run). An operator's persona and tool are what it says when the caller may read it (a timer's job grant opens it) or what the platform lists for one it provides; an operator neither shows is refused in words. A workflow's sealed steps come with the request (`body.context`) when the caller cannot read them. It takes only what it does exactly as Lumen did: a workflow with no steps, a step that is not an operator, a step with a `condition`, a `retry` block or a run against a state artifact goes to Lumen as before, as does a single step; every other dispatch kind is unchanged. A run taken here records no Run card in the workflow's Runs collection; a timer still records its result where it names.
+- The gateway runs a workflow's steps (BUG-048). A step served by another persona never ran, on a timer's firing or on "Run now": Lumen handed each step to the gateway, but a request reaches Lumen through the gateway as a hop's result, which Origin never exchanges again. A `workflow` dispatch kind now runs each step as its operator's own invoke, on the caller's own delegation, by one hop to the persona that serves it, with the step semantics Lumen had (`$.previous`, `$.steps.<name>`, `@link.<name>`, a step answering an error fails the run). An operator's persona and tool are what it says when the caller may read it (a timer's job grant opens it) or what the platform lists for one it provides; an operator neither shows is refused in words. A workflow's sealed steps come with the request (`body.context`) when the caller cannot read them. It takes only what it does exactly as Lumen did: a workflow with no steps, a step that is not an operator, a step with a `condition`, a `retry` block or a run against a state artifact goes to Lumen as before, as does a single step; every other dispatch kind is unchanged. A run taken here records no Run artifact in the workflow's Runs collection; a timer still records its result where it names.
 
 ## [0.2.5] - 2026-11-10
 
 ### Fixed
-- The Invite card type (`application/vnd.agience.grant-invite+json`) is no longer offered for creation (BUG-017): its `create` named a native service that does not exist, so the card made no invite. Invites are made at Origin, in the person's Origin session (the Share dialog), and reach Mantle from Origin's ledger.
+- The Invite artifact type (`application/vnd.agience.grant-invite+json`) is no longer offered for creation (BUG-017): its `create` named a native service that does not exist, so the artifact made no invite. Invites are made at Origin, in the person's Origin session (the Share dialog), and reach Mantle from Origin's ledger.
 - A service enrolled since Crystal started is taken without a restart (BUG-031): when a service token verifies against no anchor in memory, the anchors are read again from the keys folder, where the release that enrolled it put its anchor. Crystal read them once, at start, so a persona given a key of its own was refused until Crystal restarted.
 
 ## [0.2.4] - 2026-11-08
@@ -63,13 +79,13 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ### Added
 - The root type (`*/*`) declares `title` in its `context_schema` as part of the content (`"part": "content"`), so every type inherits it; Mantle seals it with the content.
-- An MCP server a person added (a `vnd.agience.mcp-server+json` card, by its id) is reached through Iris on `/personas/{id}/...` and by the card's `invoke`. It answered "Persona '<id>' is not registered".
-- A workflow runs: a Transform card's `invoke` passes the card's own id (and the optional workspace, params, input and artifacts) to Lumen, through an optional argument reference (`$.path?`, left out when absent). Every transform invoke failed, because none passed its own id.
+- An MCP server a person added (a `vnd.agience.mcp-server+json` artifact, by its id) is reached through Iris on `/personas/{id}/...` and by the artifact's `invoke`. It answered "Persona '<id>' is not registered".
+- A workflow runs: a Transform artifact's `invoke` passes the artifact's own id (and the optional workspace, params, input and artifacts) to Lumen, through an optional argument reference (`$.path?`, left out when absent). Every transform invoke failed, because none passed its own id.
 - `GET /personas`, `POST /personas/{slug}/resources/read` and `POST /personas/{slug}/tools/call` reach a persona by name through the gateway's persona map, with the caller's token: its tools and resources, a content type's `ui://` view, and the tools that view calls. A persona that is not registered or does not answer is reported as not running (503).
 - Crystal publishes each persona's type definitions to Mantle when the persona registers, and its builtin types at startup, through `PUT /type-definitions/{server}` under its service identity. Mantle's indexer reads a type's `offer` from them. A publish runs in the background, is retried while Mantle is unreachable, and never fails a registration.
 - `TypeRegistry.definitions_from(server)` returns the definitions one server contributed, as it sent them.
 - The root type `*/*` (Artifact). Every type inherits from it: Collection, Workspace (through Collection), File (`application/*`), JSON, Text, Image, Audio, Video and the type definition type. A type nothing declares resolves to its category's wildcard and then to the root (an Agience or `+json` data type straight to the root, never to File), so it answers for an artifact's read, update and delete.
-- A persona tool the platform offers as an operator is reached only by a caller who may invoke that operator: on `POST /personas/{slug}/tools/call`, and through any operator card naming it, so an account withheld an operator cannot reach its tool directly or through a card of its own. A tool no platform operator runs is unaffected; the answer is kept 30 seconds per caller, and the gate fails closed.
+- A persona tool the platform offers as an operator is reached only by a caller who may invoke that operator: on `POST /personas/{slug}/tools/call`, and through any operator artifact naming it, so an account withheld an operator cannot reach its tool directly or through an artifact of its own. A tool no platform operator runs is unaffected; the answer is kept 30 seconds per caller, and the gate fails closed.
 
 ### Fixed
 - `/create` of a collection or workspace (a type whose `create` is native) posts to Mantle's `POST /artifacts`. It posted to `/artifacts/containers`, which Mantle no longer serves, and answered 405.

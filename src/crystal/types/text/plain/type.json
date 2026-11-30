@@ -10,7 +10,7 @@
   "description": "Plain text",
   "ui": {
     "version": 1,
-    "label": "Plain Text",
+    "label": "Plain text",
     "icon": "file-text",
     "color": "#6b7280",
     "badge_class": "bg-gray-100 text-gray-800",

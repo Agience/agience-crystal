@@ -48,9 +48,12 @@ Protocol envelope (Chorus ⇄ desktop runtime):
 Session lifecycle:
   - desktop runtime opens WS to `/relay/v1/connect` with a Bearer token
   - server validates the token (user identity verified upstream)
-  - session is registered in the manager keyed by `(user_id, server_id?)`
-  - subsequent /{server_id}/mcp requests with kind=relay are forwarded
-  - desktop disconnect → session is dropped; in-flight requests time out
+  - the registry, when one is given, registers the socket's server artifact (kind `relay`, owned
+    by the connecting principal) and the session is keyed by its user and that server id
+  - a /{server_id}/mcp request with kind=relay goes down the socket serving that server, once the
+    gateway has checked the caller's Invoke on it; with no such socket, down the caller's own
+  - desktop disconnect → session is dropped, the registry marks the server offline, and in-flight
+    requests fail
 """
 from __future__ import annotations
 
@@ -59,7 +62,7 @@ import base64
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
@@ -72,6 +75,21 @@ class RelaySession:
     websocket: Any                                  # starlette WebSocket; typed as Any to avoid import in tests
     connected_at: str
     pending_requests: dict[str, asyncio.Future] = field(default_factory=dict)
+    #: The relay server artifact this socket serves, when the registry registered one.
+    server_id: Optional[str] = None
+    #: The bearer the socket connected with: the registry marks the server offline on it.
+    token: str = field(default="", repr=False)
+
+
+class RelayRegistry(Protocol):
+    """Where a relay socket's server artifact lives (Mantle in the host; a fake in tests)."""
+
+    async def register(self, *, user_id: str, token: str) -> Optional[str]:
+        """The id of the relay server artifact `user_id` owns, made or found and marked online,
+        or None when it could not be registered."""
+
+    async def offline(self, *, server_id: str, user_id: str, token: str) -> None:
+        """Mark the relay server artifact offline."""
 
 
 class RelayManager:
@@ -83,24 +101,35 @@ class RelayManager:
     provides neither.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, registry: Optional[RelayRegistry] = None) -> None:
         self._sessions: dict[str, RelaySession] = {}
         self._sessions_by_user: dict[str, set[str]] = {}
+        self._session_by_server: dict[str, str] = {}
+        self.registry = registry
 
     # ------------------------------------------------------------------
     # Session lifecycle
     # ------------------------------------------------------------------
 
-    async def connect(self, websocket: Any, *, user_id: str) -> RelaySession:
+    async def connect(self, websocket: Any, *, user_id: str, token: str = "") -> RelaySession:
         await websocket.accept()
         session = RelaySession(
             session_id=str(uuid4()),
             user_id=user_id,
             websocket=websocket,
             connected_at=datetime.now(timezone.utc).isoformat(),
+            token=token,
         )
+        if self.registry is not None:
+            try:
+                session.server_id = await self.registry.register(user_id=user_id, token=token)
+            except Exception as exc:                                  # noqa: BLE001
+                logger.warning("Relay server registration failed: user=%s (%s)",
+                               user_id, type(exc).__name__)
         self._sessions[session.session_id] = session
         self._sessions_by_user.setdefault(user_id, set()).add(session.session_id)
+        if session.server_id:
+            self._session_by_server[session.server_id] = session.session_id
         logger.info("Relay session connected: user=%s session=%s", user_id, session.session_id)
         return session
 
@@ -119,6 +148,15 @@ class RelayManager:
             user_sessions.discard(session_id)
             if not user_sessions:
                 self._sessions_by_user.pop(session.user_id, None)
+        if session.server_id and self._session_by_server.get(session.server_id) == session_id:
+            del self._session_by_server[session.server_id]
+            if self.registry is not None:
+                try:
+                    await self.registry.offline(server_id=session.server_id,
+                                                user_id=session.user_id, token=session.token)
+                except Exception as exc:                              # noqa: BLE001
+                    logger.warning("Relay server offline mark failed: server=%s (%s)",
+                                   session.server_id, type(exc).__name__)
         logger.info("Relay session disconnected: user=%s session=%s", session.user_id, session_id)
 
     def get_session(self, session_id: str) -> Optional[RelaySession]:
@@ -131,6 +169,11 @@ class RelayManager:
             if session is not None:
                 return session
         return None
+
+    def get_session_for_server(self, server_id: str) -> Optional[RelaySession]:
+        """The socket serving relay server `server_id`, or None (offline, or never registered)."""
+        session_id = self._session_by_server.get(server_id)
+        return self._sessions.get(session_id) if session_id else None
 
     def session_count(self) -> int:
         return len(self._sessions)
@@ -150,8 +193,13 @@ class RelayManager:
         body: bytes,
         mcp_server: Optional[dict] = None,
         timeout_s: float = 30.0,
+        shared: bool = False,
     ) -> dict[str, Any]:
-        """Forward an MCP request envelope over the user's active relay session.
+        """Forward an MCP request envelope over the relay session serving `server_id`.
+
+        The socket serving `server_id` takes it when the caller owns that socket, or when
+        `shared` says the caller's Invoke on the server was checked; otherwise the caller's own
+        active session does.
 
         `mcp_server` is the artifact's `context.mcp_server` block (forwarded so
         the desktop runtime can read fields like `local_server_id`).
@@ -162,9 +210,13 @@ class RelayManager:
         - RuntimeError   on disconnect mid-request
         - ValueError     if the desktop returned an error envelope
         """
-        session = self.get_active_session_for_user(user_id)
+        session = self.get_session_for_server(server_id)
+        if session is not None and not shared and session.user_id != user_id:
+            session = None
         if session is None:
-            raise LookupError(f"No active relay session for user {user_id!r}")
+            session = self.get_active_session_for_user(user_id)
+        if session is None:
+            raise LookupError(f"No active relay session for server {server_id!r}")
 
         request_id = str(uuid4())
         loop = asyncio.get_running_loop()

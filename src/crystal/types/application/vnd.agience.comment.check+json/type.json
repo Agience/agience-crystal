@@ -1,0 +1,24 @@
+{
+  "content_type": "application/vnd.agience.comment.check+json",
+  "version": 1,
+  "inherits": [
+    "application/vnd.agience.comment+json"
+  ],
+  "description": "A check made on the work and its outcome.",
+  "fields": {
+    "check": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "outcome": {
+      "type": "enum",
+      "values": [
+        "pass",
+        "fail"
+      ],
+      "required": true,
+      "immutable": true
+    }
+  }
+}

@@ -22,9 +22,14 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 LINK = "@link."
+RUN_TYPE = "application/vnd.agience.run+json"
+COLLECTION_TYPE = "application/vnd.agience.collection+json"
+#: The most of a step's output the run artifact carries; later steps get the whole.
+OUTPUT_CHARS = 4000
 _PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 _MISSING = object()
 
@@ -191,3 +196,76 @@ async def run_steps(run: dict, params: Dict[str, Any], links: Dict[str, str],
         previous["v"] = value
         results.append({"step": i, "name": name, "status": "completed", "output": value})
     return answer({"status": "completed", "results": results, "output": previous.get("v")})
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def shown(value: Any) -> str:
+    """An output as the run artifact carries it."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
+    return text if len(text) <= OUTPUT_CHARS else text[:OUTPUT_CHARS] + " …"
+
+
+def new_run(workflow_id: str, title: str, run: dict, at: Optional[str] = None) -> dict:
+    """A run's artifact as it opens: the workflow it runs, when, and each step pending."""
+    at = at or now()
+    return {
+        "title": f"{title or 'Workflow'} — run {at[:16].replace('T', ' ')} UTC",
+        "content_type": RUN_TYPE,
+        "workflow_id": workflow_id,
+        "status": "running",
+        "started_at": at,
+        "steps": [{"index": i, "name": s.get("name") or f"step_{i}",
+                   "operator_id": s.get("operator_id"), "status": "pending"}
+                  for i, s in enumerate(run.get("steps") or [])],
+    }
+
+
+def _payload(answer: dict) -> Any:
+    try:
+        return json.loads(answer["content"][0]["text"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def closed_run(record: dict, answer: dict, at: Optional[str] = None) -> dict:
+    """`record` once `run_steps` answered: each step's status and output or error, the run's
+    status, its output, and when it finished."""
+    payload = _payload(answer)
+    payload = payload if isinstance(payload, dict) else {}
+    failed = bool(answer.get("isError"))
+    done = {r.get("step"): r for r in payload.get("results") or [] if isinstance(r, dict)}
+    steps = []
+    for s in record.get("steps") or []:
+        s = dict(s)
+        r = done.get(s.get("index"))
+        if r is not None:
+            s["status"] = "failed" if r.get("status") == "error" else r.get("status") or "completed"
+            if "output" in r:
+                s["output"] = shown(r["output"])
+            if r.get("error"):
+                s["error"] = str(r["error"])[:1000]
+        elif failed and s.get("index") == payload.get("step"):
+            s["status"] = "failed"
+            s["error"] = str(payload.get("error") or "")[:1000]
+        elif failed:
+            s["status"] = "not run"
+        steps.append(s)
+    out = {**record, "steps": steps, "status": "failed" if failed else "completed",
+           "finished_at": at or now()}
+    if failed:
+        out["error"] = str(payload.get("error") or "the run failed")[:1000]
+    elif "output" in payload:
+        out["output"] = shown(payload["output"])
+    return out
+
+
+def with_run_id(answer: dict, run_id: str) -> dict:
+    """`answer` naming the run artifact that records it."""
+    payload = _payload(answer)
+    if not isinstance(payload, dict):
+        return answer
+    payload["run_id"] = run_id
+    return {**answer, "content": [{"type": "text", "text": json.dumps(payload)}]}

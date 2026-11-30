@@ -170,3 +170,55 @@ def test_crystal_s_hop_assertion_is_single_use_and_bound_to_its_subject(monkeypa
     assert one["jti"] and one["jti"] != two["jti"]
     assert one["subject_digest"] == hashlib.sha256(b"narrowed-a").hexdigest()
     assert one["exp"] - one["iat"] <= 300
+
+
+SERVER = "0b7e6f3c-1d2a-4c5b-8e9f-0a1b2c3d4e5f"
+
+
+class _RelayMcp(_Mcp):
+    async def request(self, endpoint, method, params, *, token=None):
+        self.calls.append((endpoint, params["arguments"]["server_artifact_id"], token))
+        return {"content": [{"text": '{"result": {"ok": true}}'}]}
+
+
+def _server_registry():
+    reg = TypeRegistry()
+    reg.register({"content_type": "x/y", "operations": {
+        "render": {"dispatch": {"kind": "mcp_tool", "target": f"{SERVER}.render"}}}}, server="sage")
+    return reg
+
+
+def test_a_customer_server_is_reached_through_iris_on_the_hop_to_iris(origin):
+    """BUG-049: the relay carries the delegation narrowed to Iris, never the caller's own."""
+    topo = Topology()
+    topo.register("iris", "http://iris/mcp")
+    mcp = _RelayMcp()
+    d = Dispatcher(_Mantle(), _server_registry(), topo, mcp=mcp)
+    d.servers = PersonaGateway(topo, mcp)
+    caller = asyncio.run(C.resolve("crystal-token"))
+    res = asyncio.run(d.dispatch("a1", "render", {}, token="crystal-server",
+                                 persona_token=caller.for_persona_hop))
+    assert res == {"ok": True}
+    assert mcp.calls == [("http://iris/mcp", SERVER, "hop:iris")]
+    assert [f["audience"] for f in origin] == ["iris"]
+
+
+def test_a_refused_hop_to_iris_reaches_no_server(origin):
+    topo = Topology()
+    topo.register("iris", "http://iris/mcp")
+    mcp = _RelayMcp()
+    d = Dispatcher(_Mantle(), _server_registry(), topo, mcp=mcp)
+    d.servers = PersonaGateway(topo, mcp)
+
+    async def refused(slug):
+        return None
+
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(d.dispatch("a1", "render", {}, token="crystal-server", persona_token=refused))
+    assert e.value.status_code == 403 and mcp.calls == []
+
+
+def test_a_view_calls_a_customer_server_on_the_delegation_narrowed_to_iris():
+    gw = PersonaGateway(Topology(), _Mcp())
+    assert gw.addressed(SERVER) == "iris" and gw.addressed("sage") == "sage"

@@ -1,0 +1,140 @@
+{
+  "content_type": "application/vnd.agience.work-item+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "A unit of tracked work in a collection: an issue. Its kind is one of its child types; its number comes from the collection's numbered_by number provider and does not change.",
+  "fields": {
+    "number": {
+      "type": "int",
+      "min": 1,
+      "immutable": true,
+      "on_create": {
+        "from_edge": "numbered_by",
+        "key": "key"
+      }
+    },
+    "key": {
+      "type": "text",
+      "immutable": true
+    },
+    "title": {
+      "type": "text",
+      "required": true
+    },
+    "kind": {
+      "type": "enum",
+      "values": [
+        "epic",
+        "story",
+        "task",
+        "bug",
+        "subtask"
+      ],
+      "required": true
+    },
+    "state": {
+      "type": "text",
+      "required": true
+    },
+    "role": {
+      "type": "text"
+    },
+    "priority": {
+      "type": "enum",
+      "values": [
+        "P0",
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "reporter": {
+      "type": "text",
+      "immutable": true
+    },
+    "labels": {
+      "type": "list"
+    },
+    "ref": {
+      "type": "text"
+    },
+    "resolution": {
+      "type": "text"
+    },
+    "assignee": {
+      "type": "text"
+    }
+  },
+  "edges": {
+    "blocks": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "waits-on": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "duplicates": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "parent": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "in-epic": [
+      "application/vnd.agience.work-item.epic+json"
+    ],
+    "checks": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "causes": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "relates": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "fixed-in": [],
+    "shipped-in": []
+  },
+  "links": {
+    "blocks": {
+      "outward": "blocks",
+      "inward": "is blocked by"
+    },
+    "waits-on": {
+      "outward": "waits on",
+      "inward": "is waited on by"
+    },
+    "duplicates": {
+      "outward": "duplicates",
+      "inward": "is duplicated by"
+    },
+    "parent": {
+      "outward": "is a subtask of",
+      "inward": "has subtask"
+    },
+    "in-epic": {
+      "outward": "is in epic",
+      "inward": "holds"
+    },
+    "checks": {
+      "outward": "checks",
+      "inward": "is checked by"
+    },
+    "causes": {
+      "outward": "causes",
+      "inward": "is caused by"
+    },
+    "relates": {
+      "outward": "relates to",
+      "inward": "relates to"
+    },
+    "fixed-in": {
+      "outward": "is fixed in",
+      "inward": "fixes"
+    },
+    "shipped-in": {
+      "outward": "shipped in",
+      "inward": "ships"
+    }
+  }
+}

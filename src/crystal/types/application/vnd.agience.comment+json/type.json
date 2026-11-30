@@ -1,0 +1,36 @@
+{
+  "content_type": "application/vnd.agience.comment+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "A comment on a work item, linked to it by an on edge. Comments are append-only: once written, a comment does not change; a correction is a new comment.",
+  "fields": {
+    "body": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "author": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    },
+    "created": {
+      "type": "text",
+      "required": true,
+      "immutable": true
+    }
+  },
+  "edges": {
+    "on": [
+      "application/vnd.agience.work-item+json"
+    ],
+    "answers": [
+      "application/vnd.agience.comment+json"
+    ],
+    "corrects": [
+      "application/vnd.agience.comment+json"
+    ]
+  }
+}

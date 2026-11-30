@@ -191,3 +191,86 @@ def test_an_operator_is_given_the_workspace_the_run_is_in():
     mcp, (_, hop) = Mcp(), _hops()
     asyncio.run(_dispatcher(Mantle(docs), mcp).dispatch("wf", "invoke", {}, token="k", persona_token=hop))
     assert mcp.calls[0][2] == {"ws": "ws-1"}
+
+
+# ---------------------------------------------------------------------------
+# BUG-050: each run is an artifact in the workflow's Runs collection, edged to the workflow
+# ---------------------------------------------------------------------------
+class Writing(Mantle):
+    """A Mantle that keeps what Crystal writes."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.made, self.patched = [], []
+
+    async def post(self, path, body, *, token=None):
+        assert path == "/artifacts"
+        self.made.append((body, token))
+        return {"id": f"new-{len(self.made)}"}
+
+    async def patch(self, path, body, *, token=None):
+        self.patched.append((path, body, token))
+        return {}
+
+
+def _workflow_docs(context):
+    return {"wf": {"id": "wf", "root_id": "wf", "content_type": TRANSFORM, "context": json.dumps(context)},
+            "op-list": {"id": "op-list", "content_type": OPERATOR, "context": "{}"},
+            "op-tell": {"id": "op-tell", "content_type": OPERATOR, "context": "{}"}}
+
+
+def _run(mantle, mcp=None, token="app"):
+    _, hop = _hops()
+    return asyncio.run(_dispatcher(mantle, mcp or Mcp()).dispatch("wf", "invoke", {}, token=token,
+                                                                  persona_token=hop))
+
+
+def test_a_run_writes_one_run_artifact_in_its_runs_collection_edged_to_the_workflow():
+    m = Writing(_workflow_docs({"title": "Daily", "runs_to": "runs-1",
+                                "run": {"type": "workflow", "steps": STEPS}}), PLATFORM)
+    out = _run(m)
+    (run, t1), (edge, t2) = m.made
+    assert run["container_id"] == "runs-1" and run["content_type"] == "application/vnd.agience.run+json"
+    assert json.loads(run["context"])["status"] == "running" and t1 == "app"
+    assert edge == {"container_id": "new-1", "source_artifact_id": "wf", "relationship": "workflow"}
+    (path, body, _), = m.patched
+    closed = json.loads(body["context"])
+    assert path == "/artifacts/new-1" and closed["status"] == "completed" and closed["workflow_id"] == "wf"
+    assert [s["status"] for s in closed["steps"]] == ["completed", "completed"]
+    assert "send_note" in closed["output"] and closed["finished_at"]
+    assert json.loads(out["content"][0]["text"])["run_id"] == "new-1"
+
+
+def test_a_failed_run_is_recorded_failed_with_the_step_that_failed():
+    m = Writing(_workflow_docs({"runs_to": "runs-1", "run": {"type": "workflow", "steps": STEPS}}), PLATFORM)
+    mcp = Mcp({"browse_collections": {"content": [{"type": "text", "text": "no"}], "isError": True}})
+    out = _run(m, mcp)
+    closed = json.loads(m.patched[0][1]["context"])
+    assert out["isError"] is True and closed["status"] == "failed" and "Step 0 (List) failed" in closed["error"]
+    assert [s["status"] for s in closed["steps"]] == ["failed", "not run"]
+
+
+def test_a_workflow_without_runs_gets_a_runs_collection_linked_and_named_in_its_context():
+    m = Writing(_workflow_docs({"title": "Daily", "run": {"type": "workflow", "steps": STEPS[:1]}}), PLATFORM)
+    _run(m)
+    runs, link, run, edge = (b for b, _ in m.made)
+    assert runs == {"content_type": "application/vnd.agience.collection+json", "name": "Runs — Daily"}
+    assert link == {"container_id": "wf", "source_artifact_id": "new-1", "relationship": "runs"}
+    assert run["container_id"] == "new-1" and edge["source_artifact_id"] == "wf"
+    assert json.loads(m.patched[0][1]["context"])["runs_to"] == "new-1"
+
+
+def test_a_linked_runs_collection_is_found_by_its_link():
+    m = Writing(_workflow_docs({"run": {"type": "workflow", "steps": STEPS[:1]}}), PLATFORM,
+                links=[{"id": "runs-9", "relationship": "runs"}])
+    _run(m)
+    assert m.made[0][0]["container_id"] == "runs-9" and len(m.made) == 2
+
+
+def test_a_run_still_runs_when_nothing_can_be_recorded():
+    class Refusing(Mantle):
+        async def post(self, path, body, *, token=None):
+            raise RuntimeError("403")
+    out = _run(Refusing(_workflow_docs({"run": {"type": "workflow", "steps": STEPS}}), PLATFORM))
+    payload = json.loads(out["content"][0]["text"])
+    assert out["isError"] is False and payload["status"] == "completed" and "run_id" not in payload

@@ -141,7 +141,7 @@ def _socket_accepts(app, token, monkeypatch) -> bool:
     class _Stop(Exception):
         pass
 
-    async def _connect(ws, user_id):
+    async def _connect(ws, user_id, token=""):
         connected.append(user_id)
         raise _Stop
 
