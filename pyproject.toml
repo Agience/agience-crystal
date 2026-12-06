@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agience-crystal"
-version = "0.2.7"
+version = "0.2.8"
 description = "Agience Crystal — condensation, routing: signal to content type. The dispatcher/gateway fronting the chorus tekton services. Import name is `crystal`."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.11"
@@ -82,6 +82,10 @@ Issues = "https://github.com/Agience/agience-crystal/issues"
 # pins exactly cannot be co-installed with anything wanting the same package.
 service = [
     "fastapi>=0.110",                    # dispatcher, host, main, mcp_client
+    # Not imported here, but fastapi's request telemetry passes `get_logger` its version and
+    # provider positionally, and opentelemetry-api 1.46 takes them by keyword only: every request
+    # through a fastapi that carries that telemetry raises TypeError against 1.46.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.27",           # host.run / main.__main__ serve on it
     "starlette>=0.36",                   # host.py, by name
     "httpx>=0.27",                       # dispatcher, identity, mantle, mantle_client, mcp_client,

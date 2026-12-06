@@ -1024,7 +1024,6 @@ def faithfulness_check(pairs=None, D: int = _D_DEFAULT) -> Dict[str, object]:
 
 
 # ── text -> ordered [T, D] meaning-signal (plumbing) ──────────
-import re
 
 # One home for the ontology's alphabet — see `crystal.ontology.lookup`. Imported inside the two
 # users below rather than at module scope: `lookup` imports `geometry` for the distance, so a

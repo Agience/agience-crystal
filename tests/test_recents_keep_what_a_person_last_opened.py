@@ -27,6 +27,7 @@ class LinkMantle:
         self.held = {}
         self.gone = set(gone)
         self.posts = []
+        self.deletes = []
 
     async def get_artifact(self, aid, *, token=None, hydrate=False):
         return {"id": aid, "content_type": RECENTS}
@@ -40,6 +41,7 @@ class LinkMantle:
 
     async def delete(self, path, *, token=None):
         name = path.rsplit("/", 1)[1]
+        self.deletes.append(name)
         for r in [r for r in self.held if r == name or r.startswith(name + ".")]:
             del self.held[r]
         return {"removed": 1}
@@ -89,3 +91,25 @@ def test_a_person_s_recents_are_found_by_the_type_s_identity(registry):
     got = asyncio.run(Dispatcher(m, registry, Topology()).create(RECENTS, {}, token="tok"))
     assert got["id"] == "mine"
     assert m.posts == [{"content_type": RECENTS, "identity": "recents", "name": "Recents"}]
+
+
+def test_a_refused_visit_leaves_the_old_recents_intact(registry):
+    m = LinkMantle()
+    d = Dispatcher(m, registry, Topology())
+    for aid in ["a", "b", "c"]:
+        visit(d, aid)
+    m.gone.add("x")
+    deletes = len(m.deletes)
+    with pytest.raises(Exception, match="409"):
+        visit(d, "x")
+    assert len(m.deletes) == deletes, "nothing was removed before the visited artifact linked"
+    got = asyncio.run(d.dispatch("mine", "view", {}, token="tok"))
+    assert [i["id"] for i in got["items"]] == ["c", "b", "a"]
+
+
+def test_a_list_written_the_old_way_reads_as_the_oldest_and_is_replaced(registry):
+    m = LinkMantle()
+    m.held.update({"recent.0": "b", "recent.1": "a"})
+    d = Dispatcher(m, registry, Topology())
+    assert visit(d, "c") == ["c", "b", "a"]
+    assert not any(r in m.held for r in ("recent.0", "recent.1"))

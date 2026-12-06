@@ -1,9 +1,9 @@
 """The boot operator push says why it did not register, and retries only what can change.
 
 A definition that fails the operator schema fails it on every attempt: it is named once in a
-warning, never sent, and never retried. Mantle not answering (a transport error or a 5xx) is
-retried, and the give-up warning carries the last error. Mantle answering no (a 4xx) is not
-retried.
+warning, never sent, and never retried. Mantle answering no (a 4xx) is not retried. Mantle not
+answering (a transport error or a 5xx) is retried until it does, which
+`test_manifests_and_types_reach_a_mantle_that_comes_up_late.py` tests.
 """
 from __future__ import annotations
 
@@ -67,23 +67,13 @@ def test_a_definition_that_fails_the_schema_is_named_and_never_sent(monkeypatch,
     calls = _no_http(monkeypatch)
     slept = _no_sleep(monkeypatch)
     caplog.set_level(logging.DEBUG, logger="operators.push")
-    asyncio.run(push_mod.register_manifests_with_retry([_artifact_shaped("op.t.a"),
-                                                        _artifact_shaped("op.t.b")]))
+    asyncio.run(push_mod.register_manifests([_artifact_shaped("op.t.a"),
+                                             _artifact_shaped("op.t.b")]))
     assert calls.n == 0 and slept == []
     (w,) = _warnings(caplog)
     assert "2 of 2" in w and "missing required field: needs (2)" in w
     assert "missing required field: offer (2)" in w
     assert "unreachable" not in w
-
-
-def test_an_unreachable_mantle_is_retried_and_the_error_is_reported(monkeypatch, caplog):
-    calls = _no_http(monkeypatch, requests.ConnectionError("connection refused"))
-    slept = _no_sleep(monkeypatch)
-    caplog.set_level(logging.DEBUG, logger="operators.push")
-    asyncio.run(push_mod.register_manifests_with_retry([_valid()]))
-    assert calls.n == 15 and len(slept) == 15
-    (w,) = _warnings(caplog)
-    assert "ConnectionError: connection refused" in w and "1 operators" in w
 
 
 def test_a_mantle_that_answers_no_is_not_retried(monkeypatch, caplog):
@@ -93,7 +83,7 @@ def test_a_mantle_that_answers_no_is_not_retried(monkeypatch, caplog):
     calls = _no_http(monkeypatch, requests.HTTPError(response=resp, request=req))
     slept = _no_sleep(monkeypatch)
     caplog.set_level(logging.DEBUG, logger="operators.push")
-    asyncio.run(push_mod.register_manifests_with_retry([_valid()]))
+    asyncio.run(push_mod.register_manifests([_valid()]))
     assert calls.n == 1 and slept == []
     (w,) = _warnings(caplog)
     assert "refused" in w and "HTTP 401" in w

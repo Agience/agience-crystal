@@ -15,9 +15,8 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from prism import law as _law
 
 from crystal.ontology import driver as wn
 
@@ -257,7 +256,6 @@ def subject_synsets(text: str) -> List[str]:
     Most-frequent-sense per token, one entry per synset, in token order — the same shape
     `offer_synsets` returns, so a caller swapping between them gets no new shape to handle.
     """
-    from crystal.ontology import driver as wn
     if not text or not str(text).strip():
         return []
     out, seen = [], set()

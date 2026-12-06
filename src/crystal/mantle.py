@@ -47,6 +47,28 @@ class MantleClient:
             logger.debug("Mantle ping failed", exc_info=True)
             return False
 
+    async def personas(self) -> list[dict]:
+        """Mantle's persona registry (`GET /internal/personas`): `[{"slug", "client_id",
+        "artifact_id"}, ...]`, or `[]` when Mantle could not be read.
+
+        The one read made under Crystal's own service identity: the registry is the deployment's
+        slug↔UUID map, which belongs to no caller. The host's startup has already called
+        `init_service_identity`."""
+        from prism.trust import service_identity
+        try:
+            token = service_identity.sign_service_jwt(audience="mantle")
+            r = await self._client.get("/internal/personas", headers=self._headers(token))
+        except Exception:                                             # noqa: BLE001
+            logger.warning("Mantle unreachable during the persona registry read", exc_info=True)
+            return []
+        if r.status_code != 200:
+            logger.warning("Mantle /internal/personas returned %d", r.status_code)
+            return []
+        try:
+            return list(r.json().get("personas") or [])
+        except ValueError:
+            return []
+
     async def get_artifact(self, artifact_id: str, *, token: Optional[str] = None,
                            hydrate: bool = False) -> Optional[dict]:
         params = {"hydrate": "true"} if hydrate else None
@@ -56,6 +78,16 @@ class MantleClient:
             return None
         r.raise_for_status()
         return r.json()
+
+    async def get_artifact_tagged(self, artifact_id: str, *,
+                                  token: Optional[str] = None) -> tuple[Optional[dict], Optional[str]]:
+        """The artifact and the version tag (`ETag`) Mantle read it at, for a `patch(if_match=)`
+        that writes only if nothing changed it since. `(None, None)` when there is none."""
+        r = await self._client.get(f"/artifacts/{artifact_id}", headers=self._headers(token))
+        if r.status_code == 404:
+            return None, None
+        r.raise_for_status()
+        return r.json(), r.headers.get("ETag")
 
     async def my_access(self, resource_id: str, action: str,
                         *, token: Optional[str] = None) -> bool:
@@ -181,8 +213,14 @@ class MantleClient:
         r.raise_for_status()
         return r.json()
 
-    async def patch(self, path: str, body: dict, *, token: Optional[str] = None) -> Any:
-        r = await self._client.patch(path, json=body, headers=self._headers(token))
+    async def patch(self, path: str, body: dict, *, token: Optional[str] = None,
+                    if_match: Optional[str] = None) -> Any:
+        """PATCH `path`. With `if_match` (a version tag), Mantle writes only if the artifact is
+        still at that version, and answers 412 otherwise."""
+        headers = self._headers(token)
+        if if_match:
+            headers["If-Match"] = if_match
+        r = await self._client.patch(path, json=body, headers=headers)
         r.raise_for_status()
         return r.json()
 

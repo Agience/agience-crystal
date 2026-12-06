@@ -1,5 +1,6 @@
 {
   "content_type": "application/vnd.agience.comment.system+json",
+  "audience": "platform",
   "version": 1,
   "inherits": [
     "application/vnd.agience.comment+json"

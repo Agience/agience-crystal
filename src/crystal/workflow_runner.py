@@ -17,21 +17,39 @@ still runs on the caller's own grants, operator by operator.
 
 The step semantics are Lumen's (`agience_chorus.lumen.runs`): resolution of `$.` paths and
 `@link.` names, a step's output, and what counts as a failed step.
+
+A run's record is written as each step ends (`step_done`): the step's status, when it started and
+ended, its output as shown, and its value when that is small enough to keep (`VALUE_CHARS`). A run
+that stopped part way (its process ended, or a step failed) resumes from that record: the steps
+already completed with a kept value are not run again, their values stand for `$.previous` and
+`$.steps.<name>`, and the run goes on at its first unfinished step (`resumable`).
+
+A running record holds a lease (`lease_until`), renewed by each write of the record and by a
+heartbeat while a step runs. A run whose lease has not lapsed is still running somewhere and is
+not resumed; one whose process ended is resumable once its lease lapses (`LEASE`).
 """
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-LINK = "@link."
+#: The two spellings of a link argument: `@link.<name>` (workflow steps) and `@relationship.<name>`
+#: (operators). One resolver reads both (`Dispatcher._resolve_mapping`).
+LINKS = ("@link.", "@relationship.")
 RUN_TYPE = "application/vnd.agience.run+json"
 COLLECTION_TYPE = "application/vnd.agience.collection+json"
 #: The most of a step's output the run artifact carries; later steps get the whole.
 OUTPUT_CHARS = 4000
-_PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
-_MISSING = object()
+#: The largest step value (as JSON) the run artifact keeps for a resume; a step whose value is
+#: larger runs again when its run resumes.
+VALUE_CHARS = 64000
+#: How long a running record's lease lasts from its last write. A run whose process ended is
+#: resumable once this has passed.
+LEASE = timedelta(seconds=120)
+#: How often a running run renews its lease while a step runs.
+HEARTBEAT_SECONDS = LEASE.total_seconds() / 4
 
 
 class StepFailed(Exception):
@@ -84,48 +102,8 @@ def workflow_of(artifact: dict, body: Optional[dict]) -> Optional[dict]:
 
 def uses_links(run: dict) -> bool:
     """Whether any step names a link (`@link.`), so the links are read only when needed."""
-    return any(isinstance(v, str) and v.startswith(LINK)
+    return any(isinstance(v, str) and v.startswith(LINKS)
                for s in run.get("steps") or [] for v in (s.get("arguments") or {}).values())
-
-
-def resolve(path: str, scope: Dict[str, Any]) -> Any:
-    cur: Any = scope
-    for key, index in _PART.findall(path):
-        if key:
-            if not isinstance(cur, dict) or key not in cur:
-                return _MISSING
-            cur = cur[key]
-        else:
-            i = int(index)
-            if not isinstance(cur, list) or i >= len(cur):
-                return _MISSING
-            cur = cur[i]
-    return cur
-
-
-def resolve_mapping(mapping: Dict[str, Any], scope: Dict[str, Any]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for key, value in (mapping or {}).items():
-        if isinstance(value, str) and value.startswith("$."):
-            found = resolve(value[2:], scope)
-            if found is not _MISSING and found is not None:
-                out[key] = found
-        else:
-            out[key] = value
-    return out
-
-
-def resolve_links(mapping: Dict[str, Any], links: Dict[str, str]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for key, value in (mapping or {}).items():
-        if isinstance(value, str) and value.startswith(LINK):
-            name = value[len(LINK):]
-            if name not in links:
-                raise StepFailed(f"argument '{key}': the workflow has no link '{name}' you may read")
-            out[key] = links[name]
-        else:
-            out[key] = value
-    return out
 
 
 def output_of(result: Any) -> Any:
@@ -165,37 +143,149 @@ def step_failure(result: Any) -> Optional[str]:
     return None
 
 
-async def run_steps(run: dict, params: Dict[str, Any], links: Dict[str, str],
-                    invoke: Callable[[str, Dict[str, Any]], Awaitable[Any]]) -> dict:
-    """Run `run`'s steps in order, each by `invoke(operator_id, arguments)`. Returns the MCP-shaped
+async def run_steps(run: dict, params: Dict[str, Any],
+                    resolve: Callable[[Dict[str, Any], Dict[str, Any]], Awaitable[Dict[str, Any]]],
+                    invoke: Callable[[str, Dict[str, Any]], Awaitable[Any]],
+                    done: Optional[Dict[int, Any]] = None,
+                    on_step: Optional[Callable[[dict], Awaitable[None]]] = None) -> dict:
+    """Run `run`'s steps in order, each by `invoke(operator_id, arguments)`, its arguments made by
+    `resolve(arguments, scope)`: the one resolver operators use (`Dispatcher._resolve_mapping` and
+    its links), so a missing `$.path` fails the step naming it unless it ends in `?`. `$.previous`
+    is the last step's output, and for the first step the run's own input (`params`). Returns the MCP-shaped
     result a tool answers: the steps' results and the last output, or `isError` with the step that
-    failed and why. Stops at the first failure."""
+    failed and why. Stops at the first failure.
+
+    `done` maps the index of each step an earlier pass of this run completed to its value: those
+    steps are not run again, and their values stand as their outputs. `on_step(result)` is awaited
+    as each step ends, completed or failed, with its index, name, status, times and output."""
     outputs: Dict[str, Any] = {}
     previous: Dict[str, Any] = {}
     results: List[dict] = []
+    done = done or {}
 
     def answer(payload: dict, error: bool = False) -> dict:
         return {"content": [{"type": "text", "text": json.dumps(payload)}], "isError": error}
 
     for i, step in enumerate(run.get("steps") or []):
         name = step.get("name") or f"step_{i}"
-        scope = {**(params or {}), "steps": dict(outputs), **({"previous": previous["v"]} if "v" in previous else {})}
+        if i in done:
+            outputs[name] = previous["v"] = done[i]
+            results.append({"step": i, "name": name, "status": "completed", "output": done[i],
+                            "resumed": True})
+            continue
+        # `previous` is the last step's output; the first step's is the run's own input, so a
+        # nested workflow's first step reads what the step that runs it handed in.
+        scope = {**(params or {}), "steps": dict(outputs),
+                 "previous": previous["v"] if "v" in previous else dict(params or {})}
+        started = now()
         try:
-            args = resolve_mapping(resolve_links(step.get("arguments") or {}, links), scope)
+            args = await resolve(step.get("arguments") or {}, scope)
             result = await invoke(str(step["operator_id"]), args)
             failure = step_failure(result)
             if failure:
                 raise StepFailed(failure)
         except Exception as exc:  # noqa: BLE001 — a step's failure is the run's answer, in words
             detail = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
-            results.append({"step": i, "name": name, "status": "error", "error": str(detail)[:300]})
+            entry = {"step": i, "name": name, "status": "error", "error": str(detail)[:300],
+                     "started_at": started, "finished_at": now()}
+            results.append(entry)
+            if on_step is not None:
+                await on_step(entry)
             return answer({"error": f"Step {i} ({name}) failed: {str(detail)[:300]}", "step": i,
                            "name": name, "results": results}, error=True)
         value = output_of(result)
         outputs[name] = value
         previous["v"] = value
-        results.append({"step": i, "name": name, "status": "completed", "output": value})
+        entry = {"step": i, "name": name, "status": "completed", "output": value,
+                 "started_at": started, "finished_at": now()}
+        results.append(entry)
+        if on_step is not None:
+            await on_step(entry)
     return answer({"status": "completed", "results": results, "output": previous.get("v")})
+
+
+def _kept(value: Any) -> bool:
+    try:
+        return len(json.dumps(value, ensure_ascii=False)) <= VALUE_CHARS
+    except (TypeError, ValueError):
+        return False
+
+
+def step_done(record: dict, result: dict) -> dict:
+    """`record` with one step's end written into it (`run_steps`' `on_step`), the run still open."""
+    steps = []
+    for s in record.get("steps") or []:
+        s = dict(s)
+        if s.get("index") == result.get("step"):
+            s["status"] = "failed" if result.get("status") == "error" else "completed"
+            for k in ("started_at", "finished_at"):
+                if result.get(k):
+                    s[k] = result[k]
+            if "output" in result:
+                s["output"] = shown(result["output"])
+                if _kept(result["output"]):
+                    s["value"] = result["output"]
+                else:
+                    s.pop("value", None)
+            if result.get("error"):
+                s["error"] = str(result["error"])[:1000]
+        steps.append(s)
+    return {**record, "steps": steps}
+
+
+def with_lease(record: dict, at: Optional[datetime] = None) -> dict:
+    """`record` as a write of it carries it: a running record with its lease renewed to `LEASE`
+    from now; any other record unchanged, with no lease."""
+    if record.get("status") != "running":
+        return {k: v for k, v in record.items() if k != "lease_until"}
+    return {**record, "lease_until": ((at or datetime.now(timezone.utc)) + LEASE).isoformat()}
+
+
+def leased(record: dict, at: Optional[datetime] = None) -> bool:
+    """Whether `record` is a run still running somewhere: it says running and its lease has not
+    lapsed. A running record with no readable lease is taken as leased."""
+    if record.get("status") != "running":
+        return False
+    try:
+        until = datetime.fromisoformat(str(record["lease_until"]))
+    except (KeyError, ValueError):
+        return True
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return until > (at or datetime.now(timezone.utc))
+
+
+def resumable(record: dict, run: dict) -> Optional[Dict[int, Any]]:
+    """The completed steps a stopped run of `run` resumes past, as `run_steps`' `done`: each
+    completed step with a kept value, in order, up to the first that is not. None when `record`
+    is not a stopped run of these steps: it completed, its steps differ, or it is still running
+    somewhere (`leased`)."""
+    steps = record.get("steps") or []
+    want = [s.get("operator_id") for s in run.get("steps") or []]
+    if [s.get("operator_id") for s in steps] != want or record.get("status") == "completed" \
+            or leased(record):
+        return None
+    done: Dict[int, Any] = {}
+    for s in steps:
+        if s.get("status") != "completed" or "value" not in s:
+            break
+        done[int(s["index"])] = s["value"]
+    return done
+
+
+def resumed_run(record: dict, done: Dict[int, Any], at: Optional[str] = None) -> dict:
+    """`record` reopened to resume: running again, each step past `done` pending."""
+    steps = []
+    for s in record.get("steps") or []:
+        s = dict(s)
+        if s.get("index") not in done:
+            s = {k: s[k] for k in ("index", "name", "operator_id") if k in s}
+            s["status"] = "pending"
+        steps.append(s)
+    out = {k: v for k, v in record.items() if k not in ("error", "output", "finished_at")}
+    out.update(status="running", steps=steps, resumed_at=at or now(),
+               resumes=int(record.get("resumes") or 0) + 1)
+    return out
 
 
 def now() -> str:
@@ -253,8 +343,8 @@ def closed_run(record: dict, answer: dict, at: Optional[str] = None) -> dict:
         elif failed:
             s["status"] = "not run"
         steps.append(s)
-    out = {**record, "steps": steps, "status": "failed" if failed else "completed",
-           "finished_at": at or now()}
+    out = {**{k: v for k, v in record.items() if k != "lease_until"}, "steps": steps,
+           "status": "failed" if failed else "completed", "finished_at": at or now()}
     if failed:
         out["error"] = str(payload.get("error") or "the run failed")[:1000]
     elif "output" in payload:
@@ -262,10 +352,14 @@ def closed_run(record: dict, answer: dict, at: Optional[str] = None) -> dict:
     return out
 
 
-def with_run_id(answer: dict, run_id: str) -> dict:
-    """`answer` naming the run artifact that records it."""
+def with_run_id(answer: dict, run_id: str, record_error: str = "") -> dict:
+    """`answer` naming the run artifact that records it, when there is one, and `record_error`
+    when Mantle refused to write the run, at its open or its close."""
     payload = _payload(answer)
     if not isinstance(payload, dict):
         return answer
-    payload["run_id"] = run_id
+    if run_id:
+        payload["run_id"] = run_id
+    if record_error:
+        payload["record_error"] = record_error
     return {**answer, "content": [{"type": "text", "text": json.dumps(payload)}]}

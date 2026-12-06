@@ -46,6 +46,13 @@ def test_id_prefix_and_required_fields():
     assert any("created_by" in p for p in validate_operator(_ok(created_by="")))
 
 
+def test_a_time_limit_is_a_positive_number_and_outside_the_spec_hash():
+    assert validate_operator(_ok(timeout_s=600)) == []
+    for bad in (0, -5, "10", True):
+        assert any("timeout_s" in p for p in validate_operator(_ok(timeout_s=bad))), bad
+    assert spec_hash(_ok(timeout_s=600)) == spec_hash(_ok())
+
+
 def test_spec_hash_pins_the_spec_not_the_evidence():
     a, b = _ok(), _ok()
     b["invocations"] = 500                       # evidence must not move the pin

@@ -1,7 +1,8 @@
 """Each server's type definitions reach Mantle, whose indexer reads a type's `offer` from them.
 
 A persona's registration publishes that persona's types; startup publishes the builtins. A
-publish never blocks or fails a registration.
+publish never blocks or fails a registration. Retrying a Mantle that is still starting is tested in
+`test_manifests_and_types_reach_a_mantle_that_comes_up_late.py`.
 """
 from __future__ import annotations
 
@@ -49,6 +50,10 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+async def _no_wait(_delay):
+    return None
+
+
 def test_a_publish_sends_the_servers_types_as_crystal():
     mantle = _Mantle({"stored": 1, "offer_changed": ["text/x-wordnet"]})
     result = _run(publish_types(mantle, _Identity(), "sage", [LEXICON]))
@@ -58,21 +63,14 @@ def test_a_publish_sends_the_servers_types_as_crystal():
 
 def test_an_unreachable_mantle_is_retried():
     mantle = _Mantle(httpx.ConnectError("down"), {"stored": 1})
-    result = _run(publish_types(mantle, _Identity(), "sage", [LEXICON], retry_delay=0))
+    result = _run(publish_types(mantle, _Identity(), "sage", [LEXICON], sleep=_no_wait))
     assert result == {"stored": 1} and len(mantle.calls) == 2
 
 
 def test_a_refusal_is_not_retried():
     mantle = _Mantle(_status_error(403), {"stored": 1})
-    assert _run(publish_types(mantle, _Identity(), "sage", [LEXICON], retry_delay=0)) is None
+    assert _run(publish_types(mantle, _Identity(), "sage", [LEXICON], sleep=_no_wait)) is None
     assert len(mantle.calls) == 1
-
-
-def test_giving_up_returns_nothing():
-    mantle = _Mantle(*[httpx.ConnectError("down")] * 3)
-    assert _run(publish_types(mantle, _Identity(), "sage", [LEXICON],
-                              attempts=3, retry_delay=0)) is None
-    assert len(mantle.calls) == 3
 
 
 def test_without_an_identity_nothing_is_sent():
@@ -100,7 +98,7 @@ def test_registering_publishes_that_personas_types():
     app.state.topology = Topology()
     app.state.mantle = object()
     app.state.identity = _Identity()
-    app.state.type_publishes = set()
+    app.state.type_publishes = {}
     with (
         patch.object(main, "_require_platform_service"),
         patch.object(main, "publish_types", new=AsyncMock(return_value={})) as publish,

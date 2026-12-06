@@ -34,7 +34,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -86,8 +86,17 @@ def _is_person(claims: dict) -> bool:
             and not claims.get("token_type"))
 
 
-_EXCHANGED: Dict[str, Tuple[str, float]] = {}
-_IN_FLIGHT: Dict[str, "asyncio.Future"] = {}
+#: Every token Crystal got from Origin by exchange, by what it was exchanged for: `(kind, subject,
+#: ...)` to `(token, held until)`. Read through `_cached_exchange` only.
+_HELD: Dict[Tuple[str, ...], Tuple[str, float]] = {}
+#: The exchange running for each key, which concurrent callers for that key await.
+_IN_FLIGHT: Dict[Tuple[str, ...], "asyncio.Future"] = {}
+#: Held no longer than this when neither token says when it ends; Origin's hops last five minutes.
+_HOLD_S = 240.0
+#: An exchanged token is dropped this long before it ends, so none is handed out about to lapse.
+_SKEW_S = 15.0
+#: The most tokens held at once; past it, those ending soonest are dropped first.
+_HELD_MAX = 4096
 _IDENTITY: Dict[Tuple[str, str, Optional[Tuple[int, int]]], Any] = {}
 
 
@@ -114,23 +123,75 @@ def _identity() -> Optional[Any]:
     return ident
 
 
-async def _exchange_for_crystal(narrowed: str) -> Optional[str]:
-    """Crystal's own server delegation for a person, from the delegation Origin narrowed to
-    Crystal (`/internal/delegation-token`, Crystal's service JWT). Concurrent calls for one token
-    share one exchange: the first POSTs and the rest await its answer."""
-    held = _EXCHANGED.get(narrowed)
-    if held and held[1] > time.time():
-        return held[0]
-    pending = _IN_FLIGHT.get(narrowed)
-    if pending is None or pending.get_loop() is not asyncio.get_running_loop():
-        pending = asyncio.ensure_future(_post_delegation_exchange(narrowed))
-        _IN_FLIGHT[narrowed] = pending
+def _expires(token: str) -> Optional[float]:
+    """When a JWT says it ends (`exp`), read without verifying it, or None (not a JWT, or no
+    `exp`). Used only to hold a token no longer than it lasts; nothing is trusted on it."""
+    import base64
+    import json
 
-        def _done(f, key=narrowed):
+    parts = (token or "").split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+        exp = claims.get("exp") if isinstance(claims, dict) else None
+        return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _hold_until(token: str, subject: str, now: float) -> float:
+    """How long an exchanged `token` is held: until the sooner of its own end and its subject's,
+    less `_SKEW_S`, and never past `_HOLD_S` from now."""
+    ends = [e for e in (_expires(token), _expires(subject)) if e is not None]
+    return min([now + _HOLD_S] + [e - _SKEW_S for e in ends])
+
+
+def _prune(now: float) -> None:
+    """Drop every held token that has ended, then those ending soonest past `_HELD_MAX`."""
+    for key in [k for k, (_t, until) in _HELD.items() if until <= now]:
+        del _HELD[key]
+    if len(_HELD) > _HELD_MAX:
+        for key in sorted(_HELD, key=lambda k: _HELD[k][1])[:len(_HELD) - _HELD_MAX]:
+            del _HELD[key]
+
+
+async def _cached_exchange(key: Tuple[str, ...], subject: str,
+                           post: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+    """The token Origin exchanged for `key` (whose subject token is `subject`), held while both
+    last, or None (refused, or no key here). Concurrent calls for one key share one exchange: the
+    first runs `post` and the rest await its answer. A refusal is not held."""
+    now = time.time()
+    _prune(now)
+    held = _HELD.get(key)
+    if held and held[1] > now:
+        return held[0]
+    pending = _IN_FLIGHT.get(key)
+    if pending is None or pending.get_loop() is not asyncio.get_running_loop():
+        async def run() -> Optional[str]:
+            tok = await post()
+            if tok:
+                until = _hold_until(tok, subject, time.time())
+                if until > time.time():
+                    _HELD[key] = (tok, until)
+                    _prune(time.time())
+            return tok
+
+        pending = asyncio.ensure_future(run())
+        _IN_FLIGHT[key] = pending
+
+        def _done(f, key=key):
             if _IN_FLIGHT.get(key) is f:
                 del _IN_FLIGHT[key]
         pending.add_done_callback(_done)
     return await asyncio.shield(pending)
+
+
+async def _exchange_for_crystal(narrowed: str) -> Optional[str]:
+    """Crystal's own server delegation for a person, from the delegation Origin narrowed to
+    Crystal (`/internal/delegation-token`, Crystal's service JWT)."""
+    return await _cached_exchange(("crystal", narrowed), narrowed,
+                                  lambda: _post_delegation_exchange(narrowed))
 
 
 async def _post_delegation_exchange(narrowed: str) -> Optional[str]:
@@ -158,15 +219,12 @@ async def _post_delegation_exchange(narrowed: str) -> Optional[str]:
         logger.warning("Crystal's delegation exchange failed after %.0f ms: %s",
                        (time.perf_counter() - t0) * 1000, type(exc).__name__)
         return None
-    if tok:
-        _EXCHANGED[narrowed] = (tok, time.time() + 240)
     return tok or None
 
 
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-_HOPPED: Dict[Tuple[str, str], Tuple[str, float]] = {}
 
 
 def _client_assertion(subject: str) -> Optional[str]:
@@ -211,43 +269,30 @@ async def _post_token_exchange(form: dict) -> Optional[str]:
 async def hop(narrowed: str, slug: str) -> Optional[str]:
     """The delegation narrowed to persona `slug`, exchanged at Origin from Crystal's own narrowed
     delegation `narrowed`, or None (Origin refused, or Crystal holds no key)."""
-    held = _HOPPED.get((narrowed, slug))
-    if held and held[1] > time.time():
-        return held[0]
+    return await _cached_exchange(("hop", narrowed, slug), narrowed, lambda: _exchange_at_origin(
+        narrowed, {"audience": slug}))
+
+
+async def _exchange_at_origin(narrowed: str, target: dict) -> Optional[str]:
+    """One RFC 8693 exchange of `narrowed` at Origin's token endpoint for `target` (an audience,
+    or a resource and parent), authenticated by Crystal's own key; the token, or None."""
     assertion = _client_assertion(narrowed)
     if not assertion:
         return None
-    tok = await _post_token_exchange({
+    return await _post_token_exchange({
         "grant_type": TOKEN_EXCHANGE, "subject_token": narrowed,
-        "subject_token_type": ACCESS_TOKEN, "audience": slug,
+        "subject_token_type": ACCESS_TOKEN, **target,
         "client_id": CRYSTAL_CLIENT_ID, "client_assertion_type": JWT_BEARER,
         "client_assertion": assertion})
-    if tok:
-        _HOPPED[(narrowed, slug)] = (tok, time.time() + 240)
-    return tok
-
-
-_CHILDREN: Dict[Tuple[str, str, str], Tuple[str, float]] = {}
 
 
 async def child(narrowed: str, parent: str, step: str) -> Optional[str]:
     """The token `step` runs on, exchanged at Origin from Crystal's narrowed delegation
     `narrowed` with `parent` running, or None (the parent holds no Invoke on the step, or Crystal
     holds no key)."""
-    held = _CHILDREN.get((narrowed, parent, step))
-    if held and held[1] > time.time():
-        return held[0]
-    assertion = _client_assertion(narrowed)
-    if not assertion:
-        return None
-    tok = await _post_token_exchange({
-        "grant_type": TOKEN_EXCHANGE, "subject_token": narrowed,
-        "subject_token_type": ACCESS_TOKEN, "resource": step, "parent": parent,
-        "client_id": CRYSTAL_CLIENT_ID, "client_assertion_type": JWT_BEARER,
-        "client_assertion": assertion})
-    if tok:
-        _CHILDREN[(narrowed, parent, step)] = (tok, time.time() + 240)
-    return tok
+    return await _cached_exchange(("child", narrowed, parent, step), narrowed,
+                                  lambda: _exchange_at_origin(
+                                      narrowed, {"resource": step, "parent": parent}))
 
 
 @dataclass

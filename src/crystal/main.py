@@ -182,7 +182,7 @@ async def lifespan(app: FastAPI):
     app.state.operator_gate = app.state.dispatcher.operator_gate   # one gate, one cache
     app.state.dispatcher.servers = app.state.personas
     logger.info("Gateway up. Mantle = %s | awaiting persona registration", config.MANTLE_URI)
-    app.state.type_publishes = set()
+    app.state.type_publishes = {}
     _publish_server_types(app, BUILTIN_SERVER)
 
     # Event-driven describers: subscribe to Mantle's change-feed as a system
@@ -200,7 +200,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    for task in list(app.state.type_publishes):
+    for task in list(app.state.type_publishes.values()):
         task.cancel()
     if app.state.event_driver is not None:
         app.state.event_driver.stop()
@@ -317,7 +317,9 @@ def _publish_server_types(app_: FastAPI, server: str) -> None:
     """Send ``server``'s definitions to Mantle in the background (`crystal/type_publish.py`).
 
     Mantle's indexer reads each type's `offer` from what is published here. A registration
-    neither waits for it nor fails on it; the task is held so it is not collected mid-flight."""
+    neither waits for it nor fails on it. One task per server is held, so it is not collected
+    mid-flight; a newer publish for the same server replaces one still retrying, so the older
+    definitions never land after the newer ones."""
     state = app_.state
     mantle = getattr(state, "mantle", None)
     if mantle is None:
@@ -325,11 +327,19 @@ def _publish_server_types(app_: FastAPI, server: str) -> None:
         return
     pending = getattr(state, "type_publishes", None)
     if pending is None:
-        pending = state.type_publishes = set()
+        pending = state.type_publishes = {}
+    earlier = pending.pop(server, None)
+    if earlier is not None:
+        earlier.cancel()
     task = asyncio.create_task(publish_types(
         mantle, getattr(state, "identity", None), server, state.types.definitions_from(server)))
-    pending.add(task)
-    task.add_done_callback(pending.discard)
+    pending[server] = task
+
+    def _forget(done: asyncio.Task) -> None:
+        if pending.get(server) is done:
+            del pending[server]
+
+    task.add_done_callback(_forget)
 
 
 def _require_the_persona_itself(request: Request, slug: str) -> None:

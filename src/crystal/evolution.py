@@ -51,7 +51,6 @@ def spec_hash(doc: dict) -> Optional[str]:
     re-registration is genuinely the same operator and fitness legitimately carries.
     """
     import hashlib
-    import json
     kind = doc.get("kind")
     if not kind:
         return None

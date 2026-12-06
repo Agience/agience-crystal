@@ -114,7 +114,6 @@ def test_the_inbox_shows_invites_made_for_the_caller_not_by_them(registry):
 @pytest.mark.parametrize("op,path", [
     ("accept", "/auth/me/authority/invites/inv-1/accept"),
     ("decline", "/auth/me/authority/invites/inv-1/decline"),
-    ("revoke", "/auth/me/authority/grants/inv-1/revoke"),
 ])
 def test_an_authority_change_is_named_for_the_origin_session_never_made_here(registry, op, path):
     m = InviteMantle()
@@ -126,6 +125,18 @@ def test_an_authority_change_is_named_for_the_origin_session_never_made_here(reg
     assert e.value.status_code == 409
     assert e.value.detail["origin_session"] == {"method": "POST", "path": path}
     assert not m.posts
+
+
+def test_an_invite_is_revoked_as_its_grant_at_mantle_not_through_the_record(registry):
+    """The owner revokes an invite as the grant it is, at Mantle on their proof; the record names
+    no revoke of its own, so no path leads to Origin's grant routes."""
+    m = InviteMantle()
+    d = make(registry, m)
+    sent = asyncio.run(d.create(INVITE, {"invite_id": "inv-1", "container_id": "sent"}, token="ann"))
+    m.posts.clear()
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(d.dispatch(sent["id"], "revoke", {}, token="ann"))
+    assert "is not declared" in str(e.value.detail) and not m.posts
 
 
 def test_an_artifact_that_records_no_invite_names_no_path(registry):

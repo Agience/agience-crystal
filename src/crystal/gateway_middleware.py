@@ -3,7 +3,8 @@
 Intercepts requests of shape `/{server_id}/mcp...` where `server_id` is a
 UUID. Resolves the UUID to a persona slug via a deployment-specific map
 (fetched lazily from Mantle's `/internal/personas`), then rewrites the path
-so the existing slug-mounted sub-app handles the request.
+so the existing slug-mounted sub-app handles the request. A UUID that is no
+persona is read as a server artifact on the caller's own Mantle token.
 
 Persona slugs are baked into the chorus image; UUIDs are deployment-specific
 random values from `platform_topology` (Mantle-side). Chorus has no way to
@@ -16,15 +17,12 @@ Three dispatch kinds are wired:
 """
 from __future__ import annotations
 
-import asyncio
 import base64
-import functools
 import json
 import logging
 import time
 from typing import Awaitable, Callable, Optional
 
-from crystal.mantle_client import MantleGatewayClient, is_uuid_like
 from crystal.relay_manager import RelayManager
 
 log = logging.getLogger(__name__)
@@ -39,18 +37,31 @@ _REFRESH_BACKOFF_S = 30.0
 _MISS_REFRESH_INTERVAL_S = 30.0
 
 
-class PersonaMap:
-    """Cached deployment-specific slug↔UUID map populated from Mantle."""
+def is_uuid_like(s: str) -> bool:
+    """Cheap check for a UUID-shaped path segment. Avoids hitting Mantle for
+    obvious non-UUIDs like `aria`, `health`, `.well-known`."""
+    if len(s) != 36:
+        return False
+    if s[8] != "-" or s[13] != "-" or s[18] != "-" or s[23] != "-":
+        return False
+    return all(c in "0123456789abcdef-" for c in s.lower())
 
-    def __init__(self, gateway_client_factory: Callable[[], MantleGatewayClient]) -> None:
-        self._client_factory = gateway_client_factory
+
+class PersonaMap:
+    """Cached deployment-specific slug↔UUID map populated from Mantle.
+
+    `personas_reader()` answers Mantle's persona registry, `[{"slug", "artifact_id", ...}]`, or
+    `[]` when Mantle could not be read (`MantleClient.personas`)."""
+
+    def __init__(self, personas_reader: Callable[[], Awaitable[list[dict]]]) -> None:
+        self._read_personas = personas_reader
         self._slug_to_uuid: dict[str, str] = {}
         self._uuid_to_slug: dict[str, str] = {}
         self._loaded = False
         self._next_retry_at: float = 0.0
         self._last_miss_refresh: float = float("-inf")
 
-    def refresh(self) -> bool:
+    async def refresh(self) -> bool:
         """Fetch the persona registry from Mantle. Returns True on success.
 
         Enforces a backoff period after a failed fetch so that a temporarily
@@ -61,7 +72,7 @@ class PersonaMap:
             # Still in backoff window — don't call Mantle again.
             return self._loaded
         try:
-            personas = self._client_factory().list_personas()
+            personas = await self._read_personas()
         except Exception:
             log.exception("Failed to fetch persona registry from Mantle")
             self._next_retry_at = now + _REFRESH_BACKOFF_S
@@ -84,13 +95,13 @@ class PersonaMap:
         log.info("Persona registry loaded: %d entries", len(slug_to_uuid))
         return True
 
-    def slug_for_uuid(self, server_id: str) -> Optional[str]:
+    async def slug_for_uuid(self, server_id: str) -> Optional[str]:
         """Resolve a UUID to a persona slug.
 
         A miss refreshes the map at most once per `_MISS_REFRESH_INTERVAL_S`, however many distinct
         UUIDs miss in that time; within the interval a miss answers None without calling Mantle."""
         if not self._loaded:
-            if not self.refresh():
+            if not await self.refresh():
                 # Mantle unreachable — cannot resolve yet.
                 return None
         slug = self._uuid_to_slug.get(server_id)
@@ -100,7 +111,7 @@ class PersonaMap:
         if now - self._last_miss_refresh < _MISS_REFRESH_INTERVAL_S:
             return None
         self._last_miss_refresh = now
-        if self.refresh():
+        if await self.refresh():
             return self._uuid_to_slug.get(server_id)
         return None
 
@@ -120,16 +131,19 @@ class UniversalMCPGatewayMiddleware:
         inner_app: object,
         *,
         persona_map: PersonaMap,
-        gateway_client_factory: Callable[[], MantleGatewayClient],
         local_persona_slugs: set[str],
+        artifact_reader: Optional[Callable[[dict, str], Awaitable[Optional[dict]]]] = None,
         relay_manager: Optional[RelayManager] = None,
         user_id_resolver: Optional[Callable[[dict], Optional[str]]] = None,
         invoke_checker: Optional[Callable[[dict, str], Awaitable[bool]]] = None,
     ) -> None:
         self._app = inner_app
         self._map = persona_map
-        self._client_factory = gateway_client_factory
         self._local_personas = local_persona_slugs
+        # `artifact_reader(scope, server_id)` reads the server artifact on the caller's own Mantle
+        # token, or answers None: no bearer, a failed exchange, or an artifact the caller may not
+        # read. There is no read under Crystal's own credential.
+        self._read_artifact = artifact_reader
         self._relay_manager = relay_manager
         # `user_id_resolver(scope)` returns the calling user's id from the
         # inbound bearer token. Required for relay dispatch (the manager keys
@@ -163,10 +177,7 @@ class UniversalMCPGatewayMiddleware:
             return
 
         # Fast path: persona resolution via the local slug↔UUID map.
-        # slug_for_uuid may call Mantle (sync httpx) — run in a thread pool
-        # executor so the asyncio event loop is not blocked.
-        loop = asyncio.get_running_loop()
-        slug = await loop.run_in_executor(None, self._map.slug_for_uuid, first)
+        slug = await self._map.slug_for_uuid(first)
         if slug is not None:
             if slug not in self._local_personas:
                 await _send_json_status(
@@ -193,12 +204,15 @@ class UniversalMCPGatewayMiddleware:
                 )
                 return
 
-        # A generic artifact lookup for external/relay kinds.
-        # get_artifact is a sync httpx call — run in executor.
-        artifact = await loop.run_in_executor(
-            None,
-            functools.partial(self._client_factory().get_artifact, first),
-        )
+        # The server artifact, read as the caller: one the caller may not read is unknown to them.
+        artifact = None
+        if self._read_artifact is not None:
+            try:
+                artifact = await self._read_artifact(scope, first)
+            except Exception as exc:                                  # noqa: BLE001
+                log.warning("Server artifact read failed: server=%s (%s)", first,
+                            type(exc).__name__)
+                artifact = None
         if artifact is None:
             await _send_json_status(send, 404, {"error": "Unknown server_id"})
             return

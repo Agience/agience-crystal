@@ -54,7 +54,7 @@ def test_a_collection_adds_what_is_dropped_on_it(registry):
                                                  token="t"))
     assert got["accepted"] == ["n1", "p1"]
     assert got["refused"] == ["gone"]
-    assert got["result"] == {"added": ["n1", "p1"]}
+    assert got["result"] == {"added": ["n1", "p1"], "refused": []}
     assert m.posts == [{"container_id": "c1", "source_artifact_id": "n1"},
                        {"container_id": "c1", "source_artifact_id": "p1"}]
 

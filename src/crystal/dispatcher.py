@@ -20,15 +20,20 @@ import asyncio
 import contextvars as _contextvars
 import json
 import logging
-from typing import Any, Optional
+import re
+from typing import Any, Optional, Tuple
 
 import httpx
 from fastapi import HTTPException
 
 from crystal import drop, grant_invite, kept, link_fields, members, recents, saved_view, search, titles, views
 from crystal.personas import RELAY
+from crystal.workflow_runner import LINKS as _LINKS
 
 logger = logging.getLogger(__name__)
+
+#: One step of a `$.` path: a key, or `[n]` into a list.
+_PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 
 
 class _Link(tuple):
@@ -59,6 +64,14 @@ def _upstream(e: httpx.HTTPStatusError) -> HTTPException:
     if detail in (None, ""):
         detail = f"upstream {code} from {e.request.url.path}"
     return HTTPException(status_code=code, detail=detail)
+
+
+def _refusal(exc: Exception) -> str:
+    """Why a write to Mantle failed, in words: its status and `detail` when it answered."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        up = _upstream(exc)
+        return f"{up.status_code}: {up.detail}"
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
 
 class Dispatcher:
@@ -323,9 +336,12 @@ class Dispatcher:
         if not isinstance(value, str) or not value.startswith("$."):
             return value
         cur = ns
-        for part in value[2:].split("."):
-            if isinstance(cur, dict) and part in cur:
-                cur = cur[part]
+        for key, index in _PART.findall(value[2:]):
+            part = key or "[%s]" % index
+            if key and isinstance(cur, dict) and key in cur:
+                cur = cur[key]
+            elif not key and isinstance(cur, list) and int(index) < len(cur):
+                cur = cur[int(index)]
             else:
                 raise HTTPException(
                     status_code=500,
@@ -375,27 +391,37 @@ class Dispatcher:
                 except HTTPException:
                     pass
                 continue
-            if isinstance(v, str) and v.startswith(cls._LINK):
-                out[k] = _Link(v[len(cls._LINK):].rstrip("?"), v.endswith("?"))
+            if isinstance(v, str) and v.startswith(_LINKS):
+                name = v.split(".", 1)[1]
+                out[k] = _Link(name.rstrip("?"), name.endswith("?"))
                 continue
             out[k] = cls._resolve_ref(v, ns, what=f"mcp_tool argument '{k}'")
         return out
-
-    _LINK = "@relationship."
 
     async def _resolve_links(self, args, artifact, token):
         """Each `@relationship.<name>` argument becomes the id of the artifact this one links by
         that name — read with the caller's token, so a link the caller may not read is not there.
         `@relationship.<name>?` is left out when there is no such link; without the `?` that is a
         422 naming the link. Two links of one name are a 422 too: which one is meant is not said."""
+        source = (artifact or {}).get("root_id") or (artifact or {}).get("id")
+
+        async def named(name):
+            return [i.get("root_id") or i.get("id")
+                    for i in (await self.mantle.links(source, name, token=token) if source else [])
+                    if i.get("relationship") == name]
+
+        return await self._place_links(args, named)
+
+    @staticmethod
+    async def _place_links(args, named):
+        """Each `_Link` argument becomes the one id `named(name)` gives for it. `?` leaves it out
+        when there is none; without it, none or two of one name is a 422 naming the link."""
         wanted = {k: v for k, v in args.items() if isinstance(v, _Link)}
         if not wanted:
             return args
-        source = (artifact or {}).get("root_id") or (artifact or {}).get("id")
         out = dict(args)
         for k, (name, optional) in wanted.items():
-            found = [i for i in (await self.mantle.links(source, name, token=token) if source else [])
-                     if i.get("relationship") == name]
+            found = await named(name)
             if len(found) > 1:
                 raise HTTPException(status_code=422,
                                     detail=f"argument '{k}': {len(found)} links named '{name}'; one is meant")
@@ -405,7 +431,7 @@ class Dispatcher:
                     continue
                 raise HTTPException(status_code=422,
                                     detail=f"argument '{k}': no link named '{name}' that you may read")
-            out[k] = found[0].get("root_id") or found[0].get("id")
+            out[k] = found[0]
         return out
 
     async def _mcp_tool(self, op, artifact, body, token):
@@ -425,19 +451,7 @@ class Dispatcher:
                 status_code=500,
                 detail=f"Bad mcp_tool dispatch (server={slug!r}, tool={tool!r}) — "
                        f"declare `target` as 'persona.tool', or `server_ref` + `tool_ref`")
-        rec = self.topology.resolve(slug)
-        if rec is None and self.servers is not None:
-            # Not a persona: a server a person added, by its artifact id (`personas.PersonaGateway`),
-            # reached through Iris on the hop narrowed to Iris.
-            return await self.servers.call_tool(slug, tool, args, await self._hop(RELAY, token))
-        if rec is None:
-            raise HTTPException(status_code=502, detail=f"Persona '{slug}' is not registered")
-        if self.mcp is None:
-            raise HTTPException(status_code=500, detail="MCP caller not configured")
-        await self.operator_gate.check(slug, tool, token)
-        # A persona takes only the delegation narrowed to it (review 11, H3): for a person's work
-        # that is a per-hop exchange at Origin (review 12). A refused hop reaches nothing.
-        return await self.mcp.call_tool(rec.endpoint, tool, args, token=await self._hop(slug, token))
+        return await self._call_persona(slug, tool, args, token)
 
     @staticmethod
     async def _hop(slug: str, token):
@@ -463,7 +477,15 @@ class Dispatcher:
         delegation is exchanged once for the workflow's own token, and every inline step runs on
         it, reaching what the workflow holds grants on. A step that is its own artifact (a
         workflow nested as a step) is exchanged for under the workflow's token and runs its own
-        steps on its own token. `nested` runs a nested step without recording a run of its own."""
+        steps on its own token. `nested` runs a nested step without recording a run of its own.
+
+        The run's record is written as each step ends, and renewed by a heartbeat while a step
+        runs, so its lease (`workflow_runner.LEASE`) holds while the run lives. `body.resume`
+        names a run of this workflow that stopped part way: that run's record is reopened, its
+        completed steps are not run again, and the run goes on at its first unfinished step
+        (`workflow_runner.resumable`). A run whose lease has not lapsed is still running and is
+        refused (409). The reopening is written only if the record is still at the version read
+        (`If-Match`), so of two resumes of one run exactly one goes on; the other is refused (409)."""
         from crystal import workflow_runner as W
 
         run = W.workflow_of(artifact, body)
@@ -493,7 +515,9 @@ class Dispatcher:
         if W.uses_links(run):
             # The links are listed on the run's token and, for a run that exchanges, on the
             # workflow's own token too: each listing shows only what its token may read, so a
-            # link either may read is found. A link it may not read is named as missing.
+            # link either may read is found. A link it may not read is named as missing. A
+            # listing refused to one token (401, 403, 404) is that token reading none; any other
+            # failure is the run's answer, with its status: not a link gone missing.
             tokens = [token]
             if exchanges():
                 own_token = (await holder())[1]
@@ -502,12 +526,26 @@ class Dispatcher:
             for links_token in tokens:
                 try:
                     found = await self.mantle.links(wid, "*", token=links_token)
-                except httpx.HTTPError:
-                    found = []
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code in (401, 403, 404):
+                        # This token may list nothing here; another may.
+                        continue
+                    raise HTTPException(status_code=exc.response.status_code,
+                                        detail=f"listing this workflow's links failed: {exc.response.status_code}") from None
+                except httpx.HTTPError as exc:
+                    raise HTTPException(status_code=502,
+                                        detail=f"listing this workflow's links failed: {type(exc).__name__}") from None
                 for m in found:
-                    rel = m.get("relationship")
-                    if rel and rel not in links:
-                        links[rel] = m.get("root_id") or m.get("id")
+                    rel, mid = m.get("relationship"), m.get("root_id") or m.get("id")
+                    if rel and mid and mid not in links.setdefault(rel, []):
+                        links[rel].append(mid)
+
+        async def named(name):
+            return list(links.get(name) or [])
+
+        async def resolve(spec: dict, scope: dict) -> dict:
+            return await self._place_links(self._resolve_mapping(spec, scope), named)
+
         params = (body or {}).get("params") or {}
         if isinstance(params, str):
             try:
@@ -525,22 +563,93 @@ class Dispatcher:
                                        workspace_id, run_token=token)
 
         if nested:
-            return await W.run_steps(run, params if isinstance(params, dict) else {}, links, invoke)
+            return await W.run_steps(run, params if isinstance(params, dict) else {}, resolve, invoke)
         ctx = W.context_of(artifact)
         given = (body or {}).get("context")
         known = {**(given if isinstance(given, dict) else {}), **ctx}
-        record = W.new_run(wid, str(known.get("title") or artifact.get("name") or ""), run)
-        run_id = await self._open_run(wid, artifact, known, record, workspace_id, token)
-        answer = await W.run_steps(run, params if isinstance(params, dict) else {}, links, invoke)
-        if not run_id:
-            return answer
+        resume = str((body or {}).get("resume") or "")
+        done = None
+        if resume:
+            prior, tag = await self.mantle.get_artifact_tagged(resume, token=token)
+            record = W.context_of(prior) if prior else {}
+            if not prior or str(record.get("workflow_id") or "") != wid:
+                raise HTTPException(status_code=404, detail="there is no run of this workflow to resume")
+            if W.leased(record):
+                raise HTTPException(status_code=409, detail="this run is still running; it can resume "
+                                    "once it has been quiet for %d seconds" % W.LEASE.total_seconds())
+            done = W.resumable(record, run)
+            if done is None:
+                raise HTTPException(status_code=409, detail="this run cannot resume: it completed, or the "
+                                    "workflow's steps changed since it ran; run the workflow again")
+            record, run_id, open_error = W.resumed_run(record, done), resume, ""
+            try:
+                await self.mantle.patch(f"/artifacts/{run_id}", {"context": json.dumps(
+                    W.with_lease(record), ensure_ascii=False)}, token=token, if_match=tag)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 412:
+                    raise HTTPException(status_code=409, detail="this run was resumed by another "
+                                        "request, which is running it") from None
+                raise
+        else:
+            record = W.new_run(wid, str(known.get("title") or artifact.get("name") or ""), run)
+            run_id, open_error = await self._open_run(wid, artifact, known, W.with_lease(record),
+                                                      workspace_id, token)
+        kept = {"record": record}
+
+        async def on_step(result: dict) -> None:
+            kept["record"] = W.step_done(kept["record"], result)
+            if run_id:
+                await self._save_run(run_id, wid, kept["record"], token)
+
+        async def heartbeat() -> None:
+            while True:
+                await asyncio.sleep(W.HEARTBEAT_SECONDS)
+                await self._save_run(run_id, wid, kept["record"], token)
+
+        beat = asyncio.create_task(heartbeat()) if run_id else None
+        try:
+            answer = await W.run_steps(run, params if isinstance(params, dict) else {}, resolve, invoke,
+                                       done=done, on_step=on_step)
+        finally:
+            if beat is not None:
+                beat.cancel()
+        refused = (await self._close_run(run_id, wid, W.closed_run(kept["record"], answer), token)
+                   if run_id else open_error)
+        return W.with_run_id(answer, run_id, refused)
+
+    async def _save_run(self, run_id: str, wid: str, record: dict, token) -> None:
+        """Write the run's record as it stands, so a run that stops part way resumes from it. A
+        refused write is logged: the run goes on, and its close writes the record again."""
+        from crystal import workflow_runner as W
+
         try:
             await self.mantle.patch(f"/artifacts/{run_id}",
-                                    {"context": json.dumps(W.closed_run(record, answer), ensure_ascii=False)},
+                                    {"context": json.dumps(W.with_lease(record), ensure_ascii=False)},
                                     token=token)
-        except Exception:  # noqa: BLE001 - the run ran; its record says it is still running
-            logger.warning("could not close run %s of %s", run_id, wid, exc_info=True)
-        return W.with_run_id(answer, run_id)
+        except Exception as exc:  # noqa: BLE001 - the run goes on; the close writes it again
+            logger.warning("could not save run %s of %s: %s", run_id, wid, _refusal(exc))
+
+    async def _close_run(self, run_id: str, wid: str, closed: dict, token) -> str:
+        """Write the run's closing record. When Mantle refuses it, the run is written failed with
+        Mantle's reason, so it never stays running with no error. "" when the close was written,
+        else that reason, for the answer to name."""
+        try:
+            await self.mantle.patch(f"/artifacts/{run_id}",
+                                    {"context": json.dumps(closed, ensure_ascii=False)}, token=token)
+            return ""
+        except Exception as exc:  # noqa: BLE001 - the run ran: it is closed failed below
+            why = "Mantle refused the run's closing write: " + _refusal(exc)
+        logger.warning("could not close run %s of %s: %s", run_id, wid, why)
+        # The smallest record that says so: no outputs, which may be what was refused.
+        failed = {k: v for k, v in closed.items() if k != "output"}
+        failed.update(status="failed", error=why[:1000],
+                      steps=[{k: v for k, v in s.items() if k != "output"} for s in closed.get("steps") or []])
+        try:
+            await self.mantle.patch(f"/artifacts/{run_id}",
+                                    {"context": json.dumps(failed, ensure_ascii=False)}, token=token)
+        except Exception as exc:  # noqa: BLE001 - nothing more can be written: the answer says so
+            logger.warning("could not mark run %s of %s failed: %s", run_id, wid, _refusal(exc))
+        return why
 
     async def _runs_of(self, wid: str, artifact: dict, ctx: dict, token) -> str:
         """The workflow's Runs collection: `context.runs_to`, else the collection it links as
@@ -580,10 +689,10 @@ class Dispatcher:
         return runs_to
 
     async def _open_run(self, wid: str, artifact: dict, ctx: dict, record: dict, workspace_id,
-                        token) -> str:
-        """The run's artifact, in the workflow's Runs collection (the workspace when it has
-        none) and edged to the workflow as `workflow`; "" when nothing could be written, and the
-        run still runs."""
+                        token) -> Tuple[str, str]:
+        """The run's artifact id, in the workflow's Runs collection (the workspace when it has
+        none) and edged to the workflow as `workflow`, with "" for no error; or "" with why Mantle
+        wrote no run, for the answer to name. The run still runs either way."""
         from crystal import workflow_runner as W
 
         into = await self._runs_of(wid, artifact, ctx, token) or str(workspace_id or "")
@@ -592,16 +701,19 @@ class Dispatcher:
                 **({"container_id": into} if into else {}), "content_type": W.RUN_TYPE,
                 "name": record["title"], "context": json.dumps(record, ensure_ascii=False)}, token=token)
             run_id = str((made or {}).get("id") or "")
-        except Exception:  # noqa: BLE001
-            logger.warning("could not record a run of %s", wid, exc_info=True)
-            return ""
+        except Exception as exc:  # noqa: BLE001 - the run runs; its answer names the refusal
+            why = "Mantle refused to record the run: " + _refusal(exc)
+            logger.warning("could not record a run of %s: %s", wid, why)
+            return "", why
+        if not run_id:
+            return "", "Mantle recorded the run under no id"
         if run_id:
             try:
                 await self.mantle.post("/artifacts", {"container_id": run_id, "source_artifact_id": wid,
                                                       "relationship": "workflow"}, token=token)
             except Exception:  # noqa: BLE001
                 logger.warning("could not edge run %s to %s", run_id, wid, exc_info=True)
-        return run_id
+        return run_id, ""
 
     async def _as_step(self, holder, holder_token: str, listed: dict, wid: str, operator_id: str,
                        args: dict, workspace_id, run_token=None):
@@ -668,16 +780,21 @@ class Dispatcher:
         return await self._call_persona(str(item["server"]), str(item["tool"]), args, token)
 
     async def _call_persona(self, slug: str, tool: str, args: dict, token):
-        """A persona's tool, as `_mcp_tool` reaches one: the operator gate, then one hop."""
+        """A persona's tool: the operator gate, then one hop. The one way every route (an
+        operator's `mcp_tool`, a workflow step) reaches a persona, so the gate and the hop apply
+        on each."""
         rec = self.topology.resolve(slug)
         if rec is None and self.servers is not None:
-            # Not a persona: a server a person added, by its artifact id, as `_mcp_tool` reaches one.
+            # Not a persona: a server a person added, by its artifact id (`personas.PersonaGateway`),
+            # reached through Iris on the hop narrowed to Iris.
             return await self.servers.call_tool(slug, tool, args, await self._hop(RELAY, token))
         if rec is None:
             raise HTTPException(status_code=502, detail=f"Persona '{slug}' is not registered")
         if self.mcp is None:
             raise HTTPException(status_code=500, detail="MCP caller not configured")
         await self.operator_gate.check(slug, tool, token)
+        # A persona takes only the delegation narrowed to it: for a person's work that is a
+        # per-hop exchange at Origin. A refused hop reaches nothing.
         return await self.mcp.call_tool(rec.endpoint, tool, args, token=await self._hop(slug, token))
 
     async def _native(self, op, artifact_id, body, token, content_type=""):

@@ -1,0 +1,14 @@
+{
+  "content_type": "application/vnd.agience.schedule+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "readable_context": true,
+  "description": "A schedule: a cron expression (cron, UTC), the operator or run it fires (target), the grant key the firing runs under (grant_key), and optionally the role whose holders take the firing (role) and enabled. Mantle's scheduler reads it with no person's key, so its context is readable. Each firing is a scheduled-run work item in the schedule's collection.",
+  "ui": {
+    "label": "Schedule",
+    "icon": "clock",
+    "creatable": true
+  }
+}

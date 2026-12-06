@@ -41,7 +41,9 @@ def _parse_result(resp: httpx.Response) -> Any:
         except Exception:
             payload = None
     if payload is None:
-        return {"raw": resp.text}
+        # An SSE stream with no data line, or a 200 that is not JSON: no result to hand the next
+        # step, so the step fails here rather than running on the body.
+        raise HTTPException(status_code=502, detail="persona returned no JSON-RPC result")
     if "error" in payload:
         err = payload["error"]
         raise HTTPException(status_code=502, detail=f"MCP error: {err}")

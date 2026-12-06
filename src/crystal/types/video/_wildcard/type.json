@@ -1,5 +1,6 @@
 {
   "content_type": "video/*",
+  "audience": "person",
   "version": 1,
   "extensions": [
     ".mp4",

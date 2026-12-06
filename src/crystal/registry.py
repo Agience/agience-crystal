@@ -16,10 +16,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List
 
-from crystal.operator_schema import OPERATOR_CONTENT_TYPE, spec_hash, validate_operator
+from crystal.operator_schema import OPERATOR_CONTENT_TYPE, validate_operator
 
 log = logging.getLogger("operators.registry")
 
@@ -32,8 +31,8 @@ class OperatorRegistry:
     """Register / discover operator definitions through a mantle client.
 
     `mantle` is duck-typed: needs `put_artifact(doc) -> dict` and
-    `list_artifacts(content_type=...) -> iterable[dict]` (the `crystal.mantle_client`
-    surface). The registry never touches a store directly — Mantle is the only data path.
+    `list_artifacts(content_type=...) -> iterable[dict]`. The registry never touches a store
+    directly — Mantle is the only data path.
     """
 
     def __init__(self, mantle) -> None:

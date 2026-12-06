@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from crystal.authorship import DEFAULT_AUTHOR
 
-import sys
 from typing import Any, Dict, List
 
 from crystal.ontology import driver as _wn   # the ontology driver
@@ -488,7 +487,7 @@ def build(store, *, lang: str = "en", author: str = DEFAULT_AUTHOR,
     WAL-checkpointed throughout. Idempotent on IC and the transducer artifact; entry edges are deduped by
     the graph store's own key.
     """
-    from prism.grounding import _now, P_HUMAN, P_OBSERVED  # single-sourced grounding constants
+    from prism.grounding import _now, P_HUMAN  # single-sourced grounding constants
     arts = store.artifacts
     label = "lex:" + lang
     summary: Dict[str, Any] = {"ic_stored": 0, "lex_edges": 0, "xi": None, "exceptions": 0}

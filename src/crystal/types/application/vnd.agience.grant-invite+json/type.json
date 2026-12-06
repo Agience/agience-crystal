@@ -62,20 +62,6 @@
           "phase": "after"
         }
       ]
-    },
-    "revoke": {
-      "enabled": true,
-      "requires_grant": "update",
-      "dispatch": {
-        "kind": "origin_session",
-        "target": "/auth/me/authority/grants/{invite_id}/revoke"
-      },
-      "emits": [
-        {
-          "event": "invite.revoked",
-          "phase": "after"
-        }
-      ]
     }
   },
   "ui": {

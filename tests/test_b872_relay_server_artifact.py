@@ -55,15 +55,14 @@ class FakeDesktop:
                                                                                  reply)))
 
 
-class FakeGatewayClient:
-    def get_artifact(self, artifact_id: str):
-        if artifact_id != SERVER:
-            return None
-        return {"id": SERVER, "context": json.dumps({"mcp_server": {"kind": "relay"}})}
+async def read_server_artifact(_scope: dict, artifact_id: str):
+    if artifact_id != SERVER:
+        return None
+    return {"id": SERVER, "context": json.dumps({"mcp_server": {"kind": "relay"}})}
 
 
 class NoPersonas:
-    def slug_for_uuid(self, _uuid: str):
+    async def slug_for_uuid(self, _uuid: str):
         return None
 
 
@@ -88,7 +87,7 @@ async def _call(manager: RelayManager, user: str, granted: set[str]) -> tuple[in
         return server_id == SERVER and _user(scope) in granted
 
     mw = UniversalMCPGatewayMiddleware(
-        _inner, persona_map=NoPersonas(), gateway_client_factory=FakeGatewayClient,
+        _inner, persona_map=NoPersonas(), artifact_reader=read_server_artifact,
         local_persona_slugs=set(), relay_manager=manager, user_id_resolver=_user,
         invoke_checker=invoke_checker)
     sent: list[dict] = []

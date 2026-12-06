@@ -8,7 +8,7 @@ since the only kinds it can find either need one (relay) or are refused (externa
 from __future__ import annotations
 
 import uuid as _uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -39,16 +39,16 @@ async def _app(scope, receive, send):
 
 
 def _mw(client, *, resolver):
-    pmap = gateway_middleware.PersonaMap(gateway_client_factory=lambda: client)
+    pmap = gateway_middleware.PersonaMap(client.personas)
     return gateway_middleware.UniversalMCPGatewayMiddleware(
-        _app, persona_map=pmap, gateway_client_factory=lambda: client,
+        _app, persona_map=pmap, artifact_reader=client.get_artifact,
         local_persona_slugs={"aria"}, relay_manager=MagicMock(), user_id_resolver=resolver)
 
 
 def _client():
     client = MagicMock()
-    client.list_personas.return_value = [{"slug": "aria", "artifact_id": str(_uuid.uuid4())}]
-    client.get_artifact.return_value = None
+    client.personas = AsyncMock(return_value=[{"slug": "aria", "artifact_id": str(_uuid.uuid4())}])
+    client.get_artifact = AsyncMock(return_value=None)
     return client
 
 
@@ -60,7 +60,7 @@ async def test_many_unknown_uuids_cost_one_refresh_and_no_lookup():
         sent = await _drive(mw, _scope(f"/{_uuid.uuid4()}/mcp"))
         assert sent[0]["status"] == 401
     # one load, one miss-triggered refresh; then the interval holds
-    assert client.list_personas.call_count == 2
+    assert client.personas.call_count == 2
     assert client.get_artifact.call_count == 0
 
 
@@ -74,14 +74,15 @@ async def test_an_authenticated_caller_still_reaches_the_lookup():
     assert client.get_artifact.call_count == 1
 
 
-def test_a_miss_after_the_interval_refreshes_again(monkeypatch):
+@pytest.mark.asyncio
+async def test_a_miss_after_the_interval_refreshes_again(monkeypatch):
     client = _client()
-    pmap = gateway_middleware.PersonaMap(gateway_client_factory=lambda: client)
+    pmap = gateway_middleware.PersonaMap(client.personas)
     clock = [1000.0]
     monkeypatch.setattr(gateway_middleware.time, "monotonic", lambda: clock[0])
-    assert pmap.slug_for_uuid("nope-1") is None
-    assert pmap.slug_for_uuid("nope-2") is None
-    assert client.list_personas.call_count == 2
+    assert await pmap.slug_for_uuid("nope-1") is None
+    assert await pmap.slug_for_uuid("nope-2") is None
+    assert client.personas.call_count == 2
     clock[0] += getattr(gateway_middleware, "_MISS_REFRESH_INTERVAL_S", 30.0) + 1
-    assert pmap.slug_for_uuid("nope-3") is None
-    assert client.list_personas.call_count == 3
+    assert await pmap.slug_for_uuid("nope-3") is None
+    assert client.personas.call_count == 3

@@ -1,0 +1,14 @@
+{
+  "content_type": "application/vnd.agience.scheduled-run+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "readable_context": true,
+  "description": "One firing of a schedule: a work item in the schedule's collection naming the schedule, the target, the grant key and when it was due. Mantle's scheduler writes it with no person's key, and a runtime holding the schedule's role takes it from the collection's queue.",
+  "ui": {
+    "label": "Scheduled run",
+    "icon": "clock",
+    "creatable": false
+  }
+}

@@ -1,5 +1,6 @@
 {
   "content_type": "application/vnd.agience.recents+json",
+  "audience": "platform",
   "version": 1,
   "inherits": ["application/vnd.agience.collection+json"],
   "description": "What a person last opened, most recent first. One per person; each entry is a link, so trimming one removes only the link.",

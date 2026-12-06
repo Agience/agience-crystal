@@ -1,5 +1,6 @@
 {
   "content_type": "audio/*",
+  "audience": "person",
   "version": 1,
   "extensions": [
     ".mp3",

@@ -1,5 +1,6 @@
 {
   "content_type": "application/vnd.agience.search+json",
+  "audience": "person",
   "version": 1,
   "inherits": ["application/json"],
   "description": "A Search — how a recall ranks, how many hits it returns and where it looks. Crystal runs it: Mantle answers what the caller may read, and the Search orders it.",

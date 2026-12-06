@@ -115,13 +115,9 @@ def test_dispatch_refuses_what_is_not_an_access_token(app, sign, claims):
 
 
 class _Socket:
-    """What `relay_connect` touches of a WebSocket: its headers and `close`.
-
-    The handler is called directly rather than through a client. Routed, the endpoint refuses every
-    connection with 1008 before it runs: `host.py` has `from __future__ import annotations` and
-    imports `WebSocket` inside `build_app`, so FastAPI cannot resolve the annotation and reads
-    `websocket` as a required query parameter. The auth below is therefore what the socket will
-    apply once that is fixed; it is not reachable in production today."""
+    """What `relay_connect` touches of a WebSocket: its headers and `close`. The handler is called
+    directly here, for each claim set; `test_the_routed_socket_reaches_the_handler` checks the
+    same handler through the router."""
 
     def __init__(self, token):
         self.headers = {"authorization": "Bearer " + token}
@@ -169,3 +165,43 @@ def test_the_desktop_socket_takes_only_the_users_access_token(app, sign, claims,
              "narrowed": True, "scope": "relay:host"}
     assert _socket_accepts(app, sign(**relay), monkeypatch), "positive control failed FIRST"
     assert not _socket_accepts(app, sign(**claims), monkeypatch)
+
+
+def test_the_routed_socket_reaches_the_handler(app, sign, monkeypatch):
+    # Through the router, as the desktop runtime connects (B-3446). With `WebSocket` unresolved
+    # under postponed annotations, FastAPI read `websocket` as a required query parameter and
+    # closed every connect with 1008 before the handler ran: uvicorn answered 403 and the relay
+    # never read online.
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    from crystal import relay_manager
+
+    connected = []
+
+    async def _connect(ws, user_id, token=""):
+        await ws.accept()
+        connected.append(user_id)
+        return SimpleNamespace(session_id="s1")
+
+    async def _disconnect(session_id):
+        return None
+
+    manager = relay_manager.get_relay_manager()
+    monkeypatch.setattr(manager, "connect", _connect)
+    monkeypatch.setattr(manager, "disconnect", _disconnect)
+    relay = {"aud": "relay", "act": {"sub": "relay"}, "principal_type": "delegation",
+             "narrowed": True, "scope": "relay:host"}
+    client = TestClient(app)
+    with client.websocket_connect("/relay/v1/connect",
+                                  headers={"Authorization": "Bearer " + sign(**relay)}):
+        pass
+    assert connected == ["alice"]
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with client.websocket_connect("/relay/v1/connect",
+                                      headers={"Authorization": "Bearer " + sign(**_CRYSTAL)}):
+            pass
+    assert refused.value.code == 4401
+    assert connected == ["alice"]

@@ -7,31 +7,33 @@ Crystal sends that server's definitions to `PUT /type-definitions/{server}` unde
 identity. Mantle stores them system-owned and reindexes the artifacts of any type whose offer
 changed.
 
-Publishing never blocks or fails a registration: without it Mantle indexes every type under the
-default offer, which is what it did before types could say otherwise.
+Mantle may still be starting when Crystal is, so a publish retries on the shared backoff
+(`crystal.backoff`) until Mantle answers; a 4xx is Mantle answering no, and stops it. Publishing
+never blocks or fails a registration: until it lands Mantle indexes the server's types under the
+default offer.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
+
+from crystal.backoff import until_settled
 
 logger = logging.getLogger(__name__)
 
-#: Mantle may still be starting when Crystal is (a restart of both). Retries cover that window.
-ATTEMPTS = 5
-RETRY_DELAY_S = 6.0
-
 
 async def publish_types(mantle, identity, server: str, definitions: List[dict], *,
-                        attempts: int = ATTEMPTS,
-                        retry_delay: float = RETRY_DELAY_S) -> Optional[dict]:
-    """Send ``server``'s definitions to Mantle. Returns Mantle's answer, or ``None``."""
+                        sleep: Any = None) -> Optional[dict]:
+    """Send ``server``'s definitions to Mantle. Returns Mantle's answer, or ``None`` when there is
+    no identity to send them under or Mantle refused them. ``sleep`` is the backoff's wait, which a
+    test replaces."""
     if identity is None:
         logger.info("type publish: no Crystal identity; Mantle indexes %s's types under the "
                     "default offer", server)
         return None
-    for attempt in range(1, attempts + 1):
+    answer: dict = {}
+
+    async def attempt() -> bool:
         try:
             result = await mantle.put(f"/type-definitions/{server}", {"types": definitions},
                                       token=identity.service_jwt("mantle"))
@@ -39,17 +41,19 @@ async def publish_types(mantle, identity, server: str, definitions: List[dict], 
             status = getattr(getattr(exc, "response", None), "status_code", None)
             if status is not None and 400 <= status < 500:
                 logger.warning("type publish for %s refused by Mantle (%s)", server, status)
-                return None
-            if attempt == attempts:
-                logger.warning("type publish for %s failed after %d attempts: %s",
-                               server, attempts, exc)
-                return None
-            await asyncio.sleep(retry_delay)
-            continue
-        if result.get("refused"):
-            logger.warning("type publish for %s: Mantle refused %s", server, result["refused"])
-        logger.info("type publish for %s: stored %s, unchanged %s, archived %s, reindexing %s",
-                    server, result.get("stored"), result.get("unchanged"),
-                    result.get("archived"), result.get("offer_changed") or "nothing")
-        return result
-    return None
+                return True
+            logger.debug("type publish for %s failed (will retry): %s", server, exc)
+            return False
+        answer["result"] = result
+        return True
+
+    await until_settled(attempt, sleep=sleep)
+    result = answer.get("result")
+    if result is None:
+        return None
+    if result.get("refused"):
+        logger.warning("type publish for %s: Mantle refused %s", server, result["refused"])
+    logger.info("type publish for %s: stored %s, unchanged %s, archived %s, reindexing %s",
+                server, result.get("stored"), result.get("unchanged"),
+                result.get("archived"), result.get("offer_changed") or "nothing")
+    return result

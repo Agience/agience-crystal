@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, List, Optional
 
+import httpx
+
 from fastapi import HTTPException
 
 from crystal.type_registry import TypeRegistry
@@ -81,10 +83,25 @@ async def receive(mantle: Any, types: TypeRegistry, content_type: str, artifact_
 
 
 async def add_members(mantle: Any, container_id: str, body: dict, token: Optional[str]) -> dict:
-    """Adds each of `artifacts` to `container_id` as a member."""
+    """Adds each of `artifacts` to `container_id` as a member. Answers `{added, refused}`: the ids
+    Mantle added, and each it refused with its reason, so a retry sends only the refused ones."""
     added: List[str] = []
+    refused: List[dict] = []
     for aid in [str(a) for a in (body or {}).get("artifacts") or [] if a]:
-        await mantle.post("/artifacts", {"container_id": container_id, "source_artifact_id": aid},
-                          token=token)
+        try:
+            await mantle.post("/artifacts", {"container_id": container_id, "source_artifact_id": aid},
+                              token=token)
+        except httpx.HTTPStatusError as exc:
+            refused.append({"id": aid, "reason": _reason(exc)})
+            continue
         added.append(aid)
-    return {"added": added}
+    return {"added": added, "refused": refused}
+
+
+def _reason(exc: "httpx.HTTPStatusError") -> str:
+    """Mantle's `detail` for a refused write, else its status."""
+    try:
+        detail = exc.response.json().get("detail")
+    except Exception:                                                 # noqa: BLE001
+        detail = None
+    return str(detail) if detail else f"refused ({exc.response.status_code})"

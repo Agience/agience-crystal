@@ -11,7 +11,6 @@ Two failures are guarded, and neither is a crash:
 """
 from __future__ import annotations
 
-import pytest
 
 from crystal import context as ctxseam
 

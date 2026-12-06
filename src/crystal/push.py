@@ -281,29 +281,32 @@ def push_operator_manifests(operators: List[Dict[str, Any]], base: str | None = 
     return n
 
 
-async def register_manifests_with_retry(operators: List[Dict[str, Any]]) -> None:
-    """Boot task: push the per-persona operator manifests until Mantle answers (chorus + mantle
-    boot together), then stop. `operators` is the concatenation of every persona's own manifest."""
+async def register_manifests(operators: List[Dict[str, Any]], *, sleep: Any = None) -> None:
+    """Boot task: push the per-persona operator manifests on the shared backoff
+    (`crystal.backoff`) until Mantle answers, however long it takes to come up. A 4xx is Mantle
+    answering no, and stops it. `operators` is the concatenation of every persona's own manifest;
+    `sleep` is the backoff's wait, which a test replaces."""
     import asyncio
+
+    from crystal.backoff import until_settled
+
     if not operators:
         log.info("no operator manifests to register (no persona declared operators)")
         return
     valid = _split_valid(operators)
     if not valid:
         return
-    delay = 2.0
-    err = ""
-    for _ in range(15):
+
+    async def attempt() -> bool:
         n, err = await asyncio.to_thread(_attempt, valid)
         if not err:
             log.info("operator manifests registered with Mantle (%d operators)", n)
-            return
+            return True
         if n == PUSH_REFUSED:
             log.warning("operator manifest registration refused by Mantle (%s); not retrying — "
                         "%d operators", err, len(valid))
-            return
+            return True
         log.debug("operator manifest push failed (will retry): %s", err)
-        await asyncio.sleep(delay)
-        delay = min(delay * 1.5, 15.0)
-    log.warning("operator manifest registration did not complete (%s); definitions remain local "
-                "until the next restart — %d operators", err, len(valid))
+        return False
+
+    await until_settled(attempt, sleep=sleep)

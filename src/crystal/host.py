@@ -37,9 +37,12 @@ import contextlib
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Any, Callable, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Optional, Protocol, Sequence, runtime_checkable
 
-from fastapi import FastAPI, Request
+# `WebSocket` is imported here, not inside `build_app`: with postponed annotations FastAPI resolves
+# `relay_connect`'s `websocket: WebSocket` against this module's globals, and an unresolved name
+# reads as a required query parameter, which refuses every routed connect before it runs.
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -99,18 +102,20 @@ def _discovery_entries(personas: Sequence[Any]) -> list[dict]:
 # ---------------------------------------------------------------------------
 # Self-registration (the inversion). The host holds no roster: it iterates the
 # personas it was handed and calls each one's own register(), which is the source
-# of truth for that persona's {name, role, endpoint, types}. Passive-Mantle retry/
-# backoff behavior is preserved — Mantle/gateway learn a persona only from its push.
+# of truth for that persona's {name, role, endpoint, types}. Mantle and the gateway
+# are passive and learn a persona only from its push, retried on the shared backoff
+# (`crystal.backoff`) until each persona's push has settled.
 # ---------------------------------------------------------------------------
-async def _self_register_all(personas: Sequence[Any]) -> None:
+async def _self_register_all(personas: Sequence[Any], *, sleep: Any = None) -> None:
     import asyncio
 
+    from crystal.backoff import until_settled
+
     remaining = [p for p in personas if getattr(p, "register", None) is not None]
-    delay = 2.0
-    for _attempt in range(15):
-        if not remaining:
-            return
-        done: list[Any] = []
+    if not remaining:
+        return
+
+    async def attempt() -> bool:
         for p in list(remaining):
             try:
                 from crystal.persona_registration import register_persona
@@ -118,19 +123,14 @@ async def _self_register_all(personas: Sequence[Any]) -> None:
             except Exception:  # noqa: BLE001 — any failure just means retry
                 ok = False
             if ok:
-                done.append(p)
-        for p in done:
-            remaining.remove(p)
-        if not remaining:
-            log.info("All personas self-registered with Mantle + gateway")
-            return
-        await asyncio.sleep(delay)
-        delay = min(delay * 1.5, 15.0)
-    if remaining:
-        log.warning(
-            "Persona self-registration incomplete for: %s",
-            ", ".join(getattr(p, "name", "?") for p in remaining),
-        )
+                remaining.remove(p)
+        if remaining:
+            log.debug("persona self-registration pending for: %s",
+                      ", ".join(getattr(p, "name", "?") for p in remaining))
+        return not remaining
+
+    await until_settled(attempt, sleep=sleep)
+    log.info("All personas self-registered with Mantle + gateway")
 
 
 #: How often the host re-checks that the gateway still knows it, in seconds.
@@ -169,12 +169,11 @@ async def _keep_registered(
 ) -> None:
     """Register at startup, then keep the gateway's knowledge of this host true.
 
-    ⛔ REGISTRATION USED TO BE A ONE-SHOT, AND THE GATEWAY'S REGISTRY IS IN MEMORY. Personas push
-    at host startup and `_self_register_all` returns for good once they all succeed — so a gateway
-    restart emptied the registry and nothing ever refilled it. Measured 2026-09-14: restarting the
-    node took `types_known` from 39 to 0, and it stayed 0 until the host itself was restarted by
-    hand. Every op dispatch and the whole type catalogue are dead in that window, with nothing
-    logging a reason.
+    The initial push retries on the shared backoff until every persona has settled
+    (`_self_register_all`). The gateway's registry is in memory, so a gateway restart empties it;
+    the watch then re-registers. Without the watch, a node restart takes `types_known` to 0 and it
+    stays 0 until the host is restarted by hand, with op dispatch and the type catalogue dead and
+    nothing logging a reason.
 
     ⚠ IT RE-PUSHES ONLY WHEN THE GATEWAY HAS FORGOTTEN, not on a timer. `POST /register` replaces a
     persona's previous types — `remove_server` then re-add — so an unconditional re-push would open
@@ -207,10 +206,11 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
 
     # Lazily import the beam/crystal plumbing so `import crystal.host` stays cheap and
     # so a missing optional dep surfaces at build time, not import time.
-    from crystal.mantle_client import get_gateway_client
     from crystal.gateway_middleware import PersonaMap, UniversalMCPGatewayMiddleware
+    from crystal.mantle import MantleClient as _MantleClient
 
-    _persona_map = PersonaMap(gateway_client_factory=get_gateway_client)
+    _relay_mantle = _MantleClient(_config.MANTLE_URI)
+    _persona_map = PersonaMap(personas_reader=_relay_mantle.personas)
 
     _session_managers = [
         p.session_manager for p in personas if getattr(p, "session_manager", None) is not None
@@ -247,16 +247,17 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         for startup_fn in _startup_fns:
             await startup_fn()
         # Self-register (server + types, per persona) and push each persona's OWN operator manifest in
-        # the background so persona serving isn't delayed while Mantle comes up. No shared catalog: the
-        # host registers whatever operators the persona bindings carry (chorus owns the manifests; crystal
-        # imports no tekton by name).
+        # the background so persona serving isn't delayed while Mantle comes up. Both retry on the
+        # shared backoff until Mantle answers, however long that takes. No shared catalog: the
+        # host registers whatever operators the persona bindings carry (chorus owns the manifests;
+        # crystal imports no tekton by name).
         # Not `_self_register_all` directly: that returns for good once every persona has
         # landed, and the gateway's registry does not survive its own restart.
         _reg_task = asyncio.create_task(_keep_registered(personas))
-        from crystal.push import register_manifests_with_retry as _reg_ops
+        from crystal.push import register_manifests
 
         _manifest_ops = [op for p in personas for op in getattr(p, "operators", []) or []]
-        _operators_task = asyncio.create_task(_reg_ops(_manifest_ops))
+        _operators_task = asyncio.create_task(register_manifests(_manifest_ops))
         async with contextlib.AsyncExitStack() as stack:
             for sm in _session_managers:
                 await stack.enter_async_context(sm.run())
@@ -312,44 +313,55 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         sub = claims.get("sub")
         return str(sub) if sub else None
 
-    from crystal.mantle import MantleClient as _MantleClient
-
-    _relay_mantle = _MantleClient(_config.MANTLE_URI)
     if _relay_manager.registry is None:
         from crystal.caller_token import _exchange_for_crystal
         from crystal.relay_registry import MantleRelayRegistry
         _relay_manager.registry = MantleRelayRegistry(_relay_mantle, _exchange_for_crystal)
 
-    async def _relay_invoke_allowed(scope: dict, server_id: str) -> bool:
-        """Does the caller hold Invoke on relay server `server_id`? Mantle answers on the
-        caller's own Mantle token (the Crystal delegation exchanged at Origin); a refusal or a
-        failure is False, which the middleware renders as 404."""
+    async def _callers_mantle_token(scope: dict) -> Optional[str]:
+        """The caller's own Mantle token: the bearer (the Crystal delegation) exchanged at Origin.
+        None with no bearer or when the exchange is refused."""
         raw = ""
         for k, v in scope.get("headers") or []:
             if k.lower() == b"authorization":
                 raw = v.decode("latin-1", errors="ignore")
                 break
         if not raw.lower().startswith("bearer "):
-            return False
+            return None
         from crystal import caller_token
         try:
-            token = await caller_token.for_mantle(raw[7:].strip())
+            return await caller_token.for_mantle(raw[7:].strip())
         except Exception:                                             # noqa: BLE001
+            return None
+
+    async def _read_server_artifact(scope: dict, server_id: str) -> Optional[dict]:
+        """The server artifact `server_id`, read on the caller's own Mantle token; None when the
+        caller has no token or may not read it, which the middleware renders as 404."""
+        token = await _callers_mantle_token(scope)
+        if not token:
+            return None
+        return await _relay_mantle.get_artifact(server_id, token=token)
+
+    async def _relay_invoke_allowed(scope: dict, server_id: str) -> bool:
+        """Does the caller hold Invoke on relay server `server_id`? Mantle answers on the
+        caller's own Mantle token; a refusal or a failure is False, which the middleware renders
+        as 404."""
+        token = await _callers_mantle_token(scope)
+        if not token:
             return False
         return await _relay_mantle.my_access(server_id, "invoke", token=token)
 
     app.add_middleware(
         UniversalMCPGatewayMiddleware,
         persona_map=_persona_map,
-        gateway_client_factory=get_gateway_client,
         local_persona_slugs=_persona_slugs(personas),
+        artifact_reader=_read_server_artifact,
         relay_manager=_relay_manager,
         user_id_resolver=_resolve_user_id_from_scope,
         invoke_checker=_relay_invoke_allowed,
     )
 
     # -- Relay WebSocket endpoint — desktop runtime connects here ------------
-    from fastapi import WebSocket, WebSocketDisconnect
     from jose.exceptions import JWTError
 
     #: The relay's narrowed audience and its one scope (Origin's `NARROW_AUDIENCES`).
@@ -708,10 +720,10 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
         )
 
     @app.get("/.well-known/mcp")
-    def well_known_mcp():
+    async def well_known_mcp():
         """Per-deployment discovery: slug routes + each persona's artifact UUID (from Mantle)."""
         if not _persona_map.loaded:
-            _persona_map.refresh()
+            await _persona_map.refresh()
         uuid_map = {e["slug"]: e["artifact_id"] for e in _persona_map.all_personas()}
         enriched = [
             {**p, "artifact_id": uuid_map.get(p["name"])} for p in _discovery_entries(personas)

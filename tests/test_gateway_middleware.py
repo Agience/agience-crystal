@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -13,7 +13,6 @@ import pytest
 _HERE = Path(__file__).resolve().parent           # .../chorus/tests/
 _CHORUS_DIR = _HERE.parent                        # .../chorus/
 
-import crystal.mantle_client as mantle_client
 import crystal.gateway_middleware as gateway_middleware
 
 
@@ -55,6 +54,15 @@ class _FakeApp:
             await send({"type": "http.response.body", "body": b"ok"})
 
 
+def _fake_mantle(personas=None, artifact=None, *, side_effect=None):
+    """A stand-in for the persona registry read and the caller's artifact read."""
+    fake = MagicMock()
+    fake.personas = AsyncMock(return_value=personas if personas is not None else [],
+                              side_effect=side_effect)
+    fake.read = AsyncMock(return_value=artifact)
+    return fake
+
+
 async def _drive(mw, scope: dict) -> list[dict]:
     sent: list[dict] = []
 
@@ -71,14 +79,12 @@ async def _drive(mw, scope: dict) -> list[dict]:
 def _build_mw(*, persona_entries=None, artifact=None) -> tuple[gateway_middleware.UniversalMCPGatewayMiddleware, _FakeApp, MagicMock]:
     """Build a middleware with a mocked gateway client + persona map."""
     fake_app = _FakeApp()
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = persona_entries or []
-    fake_client.get_artifact.return_value = artifact
-    pmap = gateway_middleware.PersonaMap(gateway_client_factory=lambda: fake_client)
+    fake_client = _fake_mantle(persona_entries or [], artifact)
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
     mw = gateway_middleware.UniversalMCPGatewayMiddleware(
         fake_app,
         persona_map=pmap,
-        gateway_client_factory=lambda: fake_client,
+        artifact_reader=fake_client.read,
         local_persona_slugs=_PERSONA_SLUGS,
     )
     return mw, fake_app, fake_client
@@ -90,20 +96,20 @@ def _build_mw(*, persona_entries=None, artifact=None) -> tuple[gateway_middlewar
 
 
 def test_is_uuid_like_accepts_canonical():
-    assert mantle_client.is_uuid_like("11111111-2222-3333-4444-555555555555")
+    assert gateway_middleware.is_uuid_like("11111111-2222-3333-4444-555555555555")
 
 
 def test_is_uuid_like_rejects_short():
-    assert not mantle_client.is_uuid_like("aria")
-    assert not mantle_client.is_uuid_like("")
+    assert not gateway_middleware.is_uuid_like("aria")
+    assert not gateway_middleware.is_uuid_like("")
 
 
 def test_is_uuid_like_rejects_wrong_dash_positions():
-    assert not mantle_client.is_uuid_like("1111111-12222-3333-4444-555555555555")
+    assert not gateway_middleware.is_uuid_like("1111111-12222-3333-4444-555555555555")
 
 
 def test_is_uuid_like_rejects_non_hex():
-    assert not mantle_client.is_uuid_like("zzzzzzzz-2222-3333-4444-555555555555")
+    assert not gateway_middleware.is_uuid_like("zzzzzzzz-2222-3333-4444-555555555555")
 
 
 # ---------------------------------------------------------------------------
@@ -111,99 +117,106 @@ def test_is_uuid_like_rejects_non_hex():
 # ---------------------------------------------------------------------------
 
 
-def test_persona_map_refresh_populates_both_directions():
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = [
+@pytest.mark.asyncio
+async def test_persona_map_refresh_populates_both_directions():
+    fake_client = _fake_mantle()
+    fake_client.personas.return_value = [
         {"slug": "aria", "client_id": "agience-server-aria", "artifact_id": "uuid-aria"},
         {"slug": "sage", "client_id": "agience-server-sage", "artifact_id": "uuid-sage"},
     ]
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
-    assert pmap.refresh() is True
-    assert pmap.slug_for_uuid("uuid-aria") == "aria"
-    assert pmap.slug_for_uuid("uuid-sage") == "sage"
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
+    assert await pmap.refresh() is True
+    assert await pmap.slug_for_uuid("uuid-aria") == "aria"
+    assert await pmap.slug_for_uuid("uuid-sage") == "sage"
     assert pmap.loaded
 
 
-def test_persona_map_refresh_returns_false_on_empty_response():
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = []
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
-    assert pmap.refresh() is False
+@pytest.mark.asyncio
+async def test_persona_map_refresh_returns_false_on_empty_response():
+    fake_client = _fake_mantle()
+    fake_client.personas.return_value = []
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
+    assert await pmap.refresh() is False
     assert not pmap.loaded
 
 
-def test_persona_map_lazy_refresh_on_first_lookup():
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = [
+@pytest.mark.asyncio
+async def test_persona_map_lazy_refresh_on_first_lookup():
+    fake_client = _fake_mantle()
+    fake_client.personas.return_value = [
         {"slug": "aria", "client_id": "agience-server-aria", "artifact_id": "uuid-aria"}
     ]
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
     assert not pmap.loaded
-    assert pmap.slug_for_uuid("uuid-aria") == "aria"
+    assert await pmap.slug_for_uuid("uuid-aria") == "aria"
     assert pmap.loaded
-    fake_client.list_personas.assert_called_once()
+    fake_client.personas.assert_called_once()
 
 
-def test_persona_map_slug_for_uuid_returns_none_on_initial_load_failure():
+@pytest.mark.asyncio
+async def test_persona_map_slug_for_uuid_returns_none_on_initial_load_failure():
     """When the initial refresh fails, slug_for_uuid must return None after a
     single Mantle call, never two."""
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = []
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
+    fake_client = _fake_mantle()
+    fake_client.personas.return_value = []
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
     # Use a far-future backoff to suppress the backoff guard for this test.
     with patch.object(gateway_middleware, "_REFRESH_BACKOFF_S", 0):
-        result = pmap.slug_for_uuid("uuid-aria")
+        result = await pmap.slug_for_uuid("uuid-aria")
     assert result is None
     assert not pmap.loaded
-    # Only one list_personas call despite the miss — no double-call.
-    assert fake_client.list_personas.call_count == 1
+    # Only one personas read despite the miss — no double-call.
+    assert fake_client.personas.call_count == 1
 
 
-def test_persona_map_backoff_after_failed_refresh():
+@pytest.mark.asyncio
+async def test_persona_map_backoff_after_failed_refresh():
     """After a failed refresh, subsequent calls skip the HTTP round-trip until
     the backoff window expires."""
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = []
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
-    pmap.refresh()  # first attempt — fails, sets backoff
-    assert fake_client.list_personas.call_count == 1
-    pmap.refresh()  # still in backoff — must not call Mantle
-    pmap.refresh()
-    assert fake_client.list_personas.call_count == 1  # still just 1
+    fake_client = _fake_mantle()
+    fake_client.personas.return_value = []
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
+    await pmap.refresh()  # first attempt — fails, sets backoff
+    assert fake_client.personas.call_count == 1
+    await pmap.refresh()  # still in backoff — must not call Mantle
+    await pmap.refresh()
+    assert fake_client.personas.call_count == 1  # still just 1
 
 
-def test_persona_map_retries_after_backoff_expires():
+@pytest.mark.asyncio
+async def test_persona_map_retries_after_backoff_expires():
     """Once the backoff window passes, refresh() contacts Mantle again."""
-    fake_client = MagicMock()
-    fake_client.list_personas.side_effect = [
+    fake_client = _fake_mantle()
+    fake_client.personas.side_effect = [
         [],  # first attempt fails
         [{"slug": "aria", "client_id": "agience-server-aria", "artifact_id": "uuid-aria"}],
     ]
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
-    pmap.refresh()  # fails
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
+    await pmap.refresh()  # fails
     # Force the backoff to expire.
     pmap._next_retry_at = time.monotonic() - 1
-    result = pmap.refresh()  # succeeds
+    result = await pmap.refresh()  # succeeds
     assert result is True
     assert pmap.loaded
-    assert fake_client.list_personas.call_count == 2
+    assert fake_client.personas.call_count == 2
 
 
-def test_persona_map_double_refresh_on_miss():
+@pytest.mark.asyncio
+async def test_persona_map_double_refresh_on_miss():
     """A miss after load triggers one more refresh in case the registry grew."""
-    fake_client = MagicMock()
-    fake_client.list_personas.side_effect = [
+    fake_client = _fake_mantle()
+    fake_client.personas.side_effect = [
         [{"slug": "aria", "client_id": "agience-server-aria", "artifact_id": "uuid-aria"}],
         [
             {"slug": "aria", "client_id": "agience-server-aria", "artifact_id": "uuid-aria"},
             {"slug": "sage", "client_id": "agience-server-sage", "artifact_id": "uuid-sage"},
         ],
     ]
-    pmap = gateway_middleware.PersonaMap(lambda: fake_client)
-    pmap.refresh()
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
+    await pmap.refresh()
     # Ask for a UUID not in the first batch — the second refresh picks it up.
-    assert pmap.slug_for_uuid("uuid-sage") == "sage"
-    assert fake_client.list_personas.call_count == 2
+    assert await pmap.slug_for_uuid("uuid-sage") == "sage"
+    assert fake_client.personas.call_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -303,17 +316,15 @@ async def test_relay_kind_without_manager_returns_501():
 
 def _build_mw_with_relay(*, persona_entries=None, artifact=None, user_id="user-1", forward_impl=None):
     fake_app = _FakeApp()
-    fake_client = MagicMock()
-    fake_client.list_personas.return_value = persona_entries or []
-    fake_client.get_artifact.return_value = artifact
+    fake_client = _fake_mantle(persona_entries or [], artifact)
     fake_relay = MagicMock()
     if forward_impl is not None:
         fake_relay.forward_mcp_request = forward_impl
-    pmap = gateway_middleware.PersonaMap(gateway_client_factory=lambda: fake_client)
+    pmap = gateway_middleware.PersonaMap(fake_client.personas)
     mw = gateway_middleware.UniversalMCPGatewayMiddleware(
         fake_app,
         persona_map=pmap,
-        gateway_client_factory=lambda: fake_client,
+        artifact_reader=fake_client.read,
         local_persona_slugs=_PERSONA_SLUGS,
         relay_manager=fake_relay,
         user_id_resolver=lambda scope: user_id,

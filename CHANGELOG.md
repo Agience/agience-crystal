@@ -5,6 +5,22 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-06
+
+### Added
+- Two readable types: `schedule` (a cron expression, a target, a grant key, an optional role) and `scheduled-run` (one firing, a work item in the schedule's collection).
+
+### Changed
+- A recents visit links the visited artifact first, under a new generation of links (`<link>.<stamp>.<n>`), and removes the previous generation only after the new list is written: a visit Mantle refuses leaves the old recents as they were. A list written as `<link>.<n>` reads as the oldest generation. Adding members to a container answers `{added, refused: [{id, reason}]}` and goes on past a refusal.
+- The persona host reads a server artifact named in `/{server_id}/mcp` on the caller's own Mantle token, through its one async Mantle client: an artifact the caller may not read answers 404, and Crystal's service identity no longer reads it for them. The persona registry is read through the same client. The synchronous gateway client, its 60-second artifact cache and its unused grant check are gone.
+- Ships unchanged from 0.2.7 in the 202611.30 platform release.
+
+### Fixed
+- A token Crystal gets from Origin by exchange is held no longer than it or the token it came from lasts, the held tokens are bounded, and concurrent steps share one exchange.
+- A workflow step resolves its arguments as an operator does: a `$.path` that is not there fails the step naming the path unless it ends in `?`, `$.a[0]` reads into a list, a link is `@link.<name>` or `@relationship.<name>`, and a link listing that fails is answered with its status (a 503 stays a 503) instead of naming the link as missing; a listing refused to one of the run's tokens (401, 403, 404) is that token reading none. A first step's `$.previous` is the run's own input.
+- A workflow step whose persona answers with no JSON-RPC result (an event stream with no data line, or a body that is not JSON) fails with 502 "persona returned no JSON-RPC result"; the next step no longer runs on the raw body.
+- The `service` extra caps opentelemetry-api below 1.46, whose keyword-only `get_logger` breaks every request through fastapi's request telemetry.
+
 ## [0.2.7] - 2026-11-29
 
 ### Added

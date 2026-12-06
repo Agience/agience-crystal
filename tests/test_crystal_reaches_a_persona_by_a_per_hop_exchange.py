@@ -52,7 +52,8 @@ def origin(monkeypatch):
 
     monkeypatch.setattr(C, "_post_token_exchange", post)
     monkeypatch.setattr(C, "_client_assertion", lambda subject: "crystal-assertion")
-    C._HOPPED.clear()
+    monkeypatch.setattr(C, "_HELD", {})
+    monkeypatch.setattr(C, "_IN_FLIGHT", {})
     return asked
 
 

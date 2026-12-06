@@ -24,6 +24,9 @@ An operator artifact is the pattern half of execution (pattern × capability). I
                     host verifies it before executing
     created_by      str   — the author (person id — resolvable; provenance gates hands)
     spec_hash       str   — stamped at registration; a changed spec is a different operator
+    timeout_s       num?  — the most seconds one invocation may run before the runner settles it as
+                    timed out; an item's own timeout_s wins over it. A limit on running it, not
+                    part of the spec, so it is outside spec_hash
 
 Fitness fields (invocations/verified/refuted) accrue on the artifact; they are never part of
 the registered spec (evidence is earned, not declared).
@@ -31,8 +34,7 @@ the registered spec (evidence is earned, not declared).
 from __future__ import annotations
 
 import hashlib
-import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 # The capability vocabulary is re-exported from its canonical home `prism.capabilities`: the prism
 # is what physically offers and enforces these, so it owns the names. crystal depends on prism,
@@ -115,6 +117,10 @@ def validate_operator(doc: Dict[str, Any]) -> List[str]:
             sha = str(entry.get("sha256") or "")
             if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
                 problems.append("py-bundle entry needs sha256 (64 lowercase hex — the bundle ref)")
+    timeout = doc.get("timeout_s")
+    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                or timeout <= 0):
+        problems.append("timeout_s must be a positive number of seconds (got %r)" % (timeout,))
     if not doc.get("content") and not doc.get("content_ref"):
         problems.append("pattern absent: provide content (inline spec) or content_ref (CAS bundle)")
     return problems

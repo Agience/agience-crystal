@@ -1,5 +1,6 @@
 {
   "content_type": "application/*",
+  "audience": "person",
   "version": 1,
   "extensions": [],
   "inherits": [

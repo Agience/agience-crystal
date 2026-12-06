@@ -147,7 +147,7 @@ class _Origin:
 @pytest.fixture
 def origin(monkeypatch):
     import httpx
-    monkeypatch.setattr(C, "_EXCHANGED", {})
+    monkeypatch.setattr(C, "_HELD", {})
     monkeypatch.setattr(C, "_IN_FLIGHT", {})
     monkeypatch.setattr(C, "_identity", lambda: _Ident())
     monkeypatch.setattr(httpx, "AsyncClient", _Origin)
@@ -189,7 +189,7 @@ def test_a_failed_exchange_is_not_held(origin, failure):
     else:
         origin.error = httpx.ConnectError("origin down")
     assert asyncio.run(C._exchange_for_crystal("crystal-token")) is None
-    assert C._EXCHANGED == {} and C._IN_FLIGHT == {}
+    assert C._HELD == {} and C._IN_FLIGHT == {}
     origin.status, origin.error = 200, None
     assert asyncio.run(C._exchange_for_crystal("crystal-token")) == "server-for-crystal-token"
     assert origin.posts == ["crystal-token", "crystal-token"]

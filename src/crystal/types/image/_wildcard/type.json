@@ -1,5 +1,6 @@
 {
   "content_type": "image/*",
+  "audience": "person",
   "version": 1,
   "extensions": [
     ".jpg",

@@ -15,6 +15,8 @@ the package imported, and only the artifact was wrong.
 
 from __future__ import annotations
 
+import importlib.util
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -24,17 +26,31 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
+#: What the build reads from the checkout. The build runs in a copy of these, so it writes its
+#: `build/` and egg-info there: two suites building one shared checkout at once (gates side by side
+#: on one node) remove each other's `build/` midway and ship a wheel holding only its dist-info.
+_SOURCES = ("pyproject.toml", "README.md", "LICENSE", "NOTICE", "src")
+
 
 @pytest.fixture(scope="module")
 def wheel(tmp_path_factory: pytest.TempPathFactory) -> zipfile.ZipFile:
-    """Build a wheel from this checkout and hand back the archive."""
+    """Build a wheel from a private copy of this checkout and hand back the archive."""
+    if importlib.util.find_spec("build") is None:
+        pytest.skip("`build` is not installed here")
+    tree = tmp_path_factory.mktemp("tree")
+    for name in _SOURCES:
+        src = REPO / name
+        if src.is_dir():
+            shutil.copytree(src, tree / name, ignore=shutil.ignore_patterns(
+                "__pycache__", "*.egg-info", "build"))
+        elif src.exists():
+            shutil.copy2(src, tree / name)
     out = tmp_path_factory.mktemp("wheel")
     proc = subprocess.run(
-        [sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", str(out)],
-        cwd=REPO, capture_output=True, text=True,
+        [sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", str(out), str(tree)],
+        cwd=tree, capture_output=True, text=True,
     )
-    if proc.returncode != 0:
-        pytest.skip("`python -m build` unavailable here:\n%s" % (proc.stderr[-2000:],))
+    assert proc.returncode == 0, "the wheel did not build:\n%s" % (proc.stderr[-2000:],)
     built = sorted(out.glob("*.whl"))
     assert built, "build reported success and produced no wheel"
     return zipfile.ZipFile(built[-1])
