@@ -88,7 +88,9 @@ def push_server_types(
     types = collect_server_types(server_file)
     if not types:
         return 0
-    base = (gateway_uri or os.getenv("CRYSTAL_URI") or "http://localhost:8085").rstrip("/")
+    from crystal import config
+
+    base = (gateway_uri or config.CRYSTAL_URI).rstrip("/")
     # THE FALLBACK PORT MUST FOLLOW `MCP_PORT`, and it used to be the literal 8082.
     #
     # This string becomes each persona's `endpoint` in crystal's topology — the address crystal

@@ -30,6 +30,7 @@ import httpx
 
 from crystal.dispatcher import Dispatcher, _upstream
 from crystal.events import EventDescriberDriver, mantle_ws_url
+from crystal.agent_directory import AgentDirectoryDriver
 from crystal.identity import CrystalIdentity, load_trust_anchors, verify_service_token
 from crystal.mantle import MantleClient
 from crystal.mcp_client import McpCaller
@@ -198,6 +199,15 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Event-driven describers OFF (no crystal identity / disabled)")
 
+    # The identity provider's agent directory follows each agent artifact made,
+    # changed or removed, through Origin.
+    app.state.agent_directory = None
+    directory_task = None
+    if config.EVENTS_ENABLED and app.state.identity is not None:
+        app.state.agent_directory = AgentDirectoryDriver(
+            mantle_ws_url(config.MANTLE_URI), app.state.identity)
+        directory_task = asyncio.create_task(app.state.agent_directory.run())
+
     yield
 
     for task in list(app.state.type_publishes.values()):
@@ -206,6 +216,10 @@ async def lifespan(app: FastAPI):
         app.state.event_driver.stop()
     if event_task is not None:
         event_task.cancel()
+    if app.state.agent_directory is not None:
+        app.state.agent_directory.stop()
+    if directory_task is not None:
+        directory_task.cancel()
     await app.state.mantle.aclose()
 
 

@@ -201,30 +201,39 @@ def test_an_operator_is_given_the_workspace_the_run_is_in():
 # ---------------------------------------------------------------------------
 # BUG-050: each run is an artifact in the workflow's Runs collection, edged to the workflow
 # ---------------------------------------------------------------------------
+def _ctx(value):
+    """A written context, sent as an object or as its JSON string."""
+    return value if isinstance(value, dict) else json.loads(value)
+
+
 class Writing(Mantle):
-    """A Mantle that keeps what Crystal writes."""
+    """A Mantle that keeps what Crystal writes: each create and link in `made`, in order, and
+    each update in `patched`."""
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.made, self.patched = [], []
 
-    async def post(self, path, body, *, token=None):
-        assert path == "/artifacts"
+    async def create(self, body, *, token=None):
         self.made.append((body, token))
         return {"id": f"new-{len(self.made)}"}
 
-    async def patch(self, path, body, *, token=None, if_match=None):
-        self.patched.append((path, body, token))
+    async def link(self, aid, relationship, target, *, token=None):
+        self.made.append(({"from": aid, "relationship": relationship, "to": target}, token))
+        return {"id": target, "relationship": relationship}
+
+    async def update(self, aid, body, *, token=None, if_match=None):
+        self.patched.append((aid, body, token))
         return {}
 
     def closes(self):
         """The run's closing writes: each one that is not a step's save (status running)."""
-        return [w for w in self.patched if w[0] != "/artifacts/wf"
-                and json.loads(w[1]["context"]).get("status") != "running"]
+        return [w for w in self.patched if w[0] != "wf"
+                and _ctx(w[1]["context"]).get("status") != "running"]
 
     def saves(self):
-        return [json.loads(w[1]["context"]) for w in self.patched if w[0] != "/artifacts/wf"
-                and json.loads(w[1]["context"]).get("status") == "running"]
+        return [_ctx(w[1]["context"]) for w in self.patched if w[0] != "wf"
+                and _ctx(w[1]["context"]).get("status") == "running"]
 
 
 def _workflow_docs(context):
@@ -245,13 +254,13 @@ def test_a_run_writes_one_run_artifact_in_its_runs_collection_edged_to_the_workf
     out = _run(m)
     (run, t1), (edge, t2) = m.made
     assert run["container_id"] == "runs-1" and run["content_type"] == "application/vnd.agience.run+json"
-    assert json.loads(run["context"])["status"] == "running" and t1 == "app"
-    assert edge == {"container_id": "new-1", "source_artifact_id": "wf", "relationship": "workflow"}
+    assert _ctx(run["context"])["status"] == "running" and t1 == "app"
+    assert edge == {"from": "new-1", "relationship": "workflow", "to": "wf"}
     (path, body, _), = m.closes()
-    closed = json.loads(body["context"])
+    closed = _ctx(body["context"])
     assert [[x["status"] for x in r["steps"]] for r in m.saves()] == [
         ["completed", "pending"], ["completed", "completed"]], "each step is saved as it ends"
-    assert path == "/artifacts/new-1" and closed["status"] == "completed" and closed["workflow_id"] == "wf"
+    assert path == "new-1" and closed["status"] == "completed" and closed["workflow_id"] == "wf"
     assert [s["status"] for s in closed["steps"]] == ["completed", "completed"]
     assert "send_note" in closed["output"] and closed["finished_at"]
     assert json.loads(out["content"][0]["text"])["run_id"] == "new-1"
@@ -261,7 +270,7 @@ def test_a_failed_run_is_recorded_failed_with_the_step_that_failed():
     m = Writing(_workflow_docs({"runs_to": "runs-1", "run": {"type": "workflow", "steps": STEPS}}), PLATFORM)
     mcp = Mcp({"browse_collections": {"content": [{"type": "text", "text": "no"}], "isError": True}})
     out = _run(m, mcp)
-    closed = json.loads(m.closes()[0][1]["context"])
+    closed = _ctx(m.closes()[0][1]["context"])
     assert out["isError"] is True and closed["status"] == "failed" and "Step 0 (List) failed" in closed["error"]
     assert [s["status"] for s in closed["steps"]] == ["failed", "not run"]
 
@@ -271,9 +280,9 @@ def test_a_workflow_without_runs_gets_a_runs_collection_linked_and_named_in_its_
     _run(m)
     runs, link, run, edge = (b for b, _ in m.made)
     assert runs == {"content_type": "application/vnd.agience.collection+json", "name": "Runs — Daily"}
-    assert link == {"container_id": "wf", "source_artifact_id": "new-1", "relationship": "runs"}
-    assert run["container_id"] == "new-1" and edge["source_artifact_id"] == "wf"
-    assert json.loads(m.patched[0][1]["context"])["runs_to"] == "new-1"
+    assert link == {"from": "wf", "relationship": "runs", "to": "new-1"}
+    assert run["container_id"] == "new-1" and edge["to"] == "wf"
+    assert _ctx(m.patched[0][1]["context"])["runs_to"] == "new-1"
 
 
 def test_a_linked_runs_collection_is_found_by_its_link():
@@ -290,12 +299,12 @@ class RefusingClose(Writing):
         super().__init__(*a, **k)
         self.every = every
 
-    async def patch(self, path, body, *, token=None):
-        self.patched.append((path, body, token))
-        if json.loads(body["context"]).get("status") == "running":
+    async def update(self, aid, body, *, token=None, if_match=None):
+        self.patched.append((aid, body, token))
+        if _ctx(body["context"]).get("status") == "running":
             return {}
         if self.every or len(self.closes()) == 1:
-            req = httpx.Request("PATCH", f"http://mantle{path}")
+            req = httpx.Request("PUT", f"http://mantle/core/nodes/{aid}")
             res = httpx.Response(422, json={"detail": "context too large"}, request=req)
             raise httpx.HTTPStatusError("refused", request=req, response=res)
         return {}
@@ -306,9 +315,9 @@ def test_a_refused_closing_write_marks_the_run_failed_with_mantle_s_reason():
                       PLATFORM)
     out = _run(m)
     (_, first, _), (path, second, _) = m.closes()
-    assert json.loads(first["context"])["status"] == "completed"
-    failed = json.loads(second["context"])
-    assert path == "/artifacts/new-1" and failed["status"] == "failed" and failed["finished_at"]
+    assert _ctx(first["context"])["status"] == "completed"
+    failed = _ctx(second["context"])
+    assert path == "new-1" and failed["status"] == "failed" and failed["finished_at"]
     assert failed["error"] == "Mantle refused the run's closing write: 422: context too large"
     assert "output" not in failed and all("output" not in s for s in failed["steps"])
     payload = json.loads(out["content"][0]["text"])
@@ -330,7 +339,7 @@ def test_a_closed_run_names_no_record_error():
 
 def test_a_run_still_runs_when_nothing_can_be_recorded():
     class Refusing(Mantle):
-        async def post(self, path, body, *, token=None):
+        async def create(self, body, *, token=None):
             raise RuntimeError("403")
     out = _run(Refusing(_workflow_docs({"run": {"type": "workflow", "steps": STEPS}}), PLATFORM))
     payload = json.loads(out["content"][0]["text"])
@@ -347,34 +356,33 @@ STEPS3 = STEPS + [{"name": "Again", "operator_id": "op-list", "arguments": {"aft
 
 class Stored(Writing):
     """A Mantle that keeps each run artifact's latest context, so a run can be read back, and its
-    version: a read answers its tag, and a write naming another tag is refused 412, as Mantle's
-    `If-Match` does."""
+    version: a read answers its version, and a write naming another is refused 412, as the
+    core's `If-Match` does. A context reads back as a JSON string, as the client answers it."""
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.version = {}
 
-    async def post(self, path, body, *, token=None):
-        made = await super().post(path, body, token=token)
+    async def create(self, body, *, token=None):
+        made = await super().create(body, token=token)
         if body.get("content_type") == "application/vnd.agience.run+json":
             self.docs[made["id"]] = {"id": made["id"], "content_type": body["content_type"],
-                                     "context": body["context"]}
+                                     "context": json.dumps(_ctx(body["context"]))}
             self.version[made["id"]] = 1
         return made
 
     async def get_artifact_tagged(self, aid, *, token=None):
         doc = await self.get_artifact(aid, token=token)
-        return doc, ('"v%d"' % self.version[aid]) if aid in self.version else None
+        return doc, ("v%d" % self.version[aid]) if aid in self.version else None
 
-    async def patch(self, path, body, *, token=None, if_match=None):
-        aid = path.rsplit("/", 1)[-1]
-        if if_match and if_match != '"v%d"' % self.version.get(aid, 0):
-            request = httpx.Request("PATCH", "http://mantle" + path)
+    async def update(self, aid, body, *, token=None, if_match=None):
+        if if_match and if_match != "v%d" % self.version.get(aid, 0):
+            request = httpx.Request("PUT", f"http://mantle/core/nodes/{aid}")
             raise httpx.HTTPStatusError("412", request=request,
                                         response=httpx.Response(412, request=request))
-        await super().patch(path, body, token=token)
+        await super().update(aid, body, token=token)
         if aid in self.docs and aid != "wf":
-            self.docs[aid] = {**self.docs[aid], "context": body["context"]}
+            self.docs[aid] = {**self.docs[aid], "context": json.dumps(_ctx(body["context"]))}
             self.version[aid] = self.version.get(aid, 0) + 1
         return {}
 
@@ -516,9 +524,9 @@ class Interleaved(Stored):
         await asyncio.sleep(0)
         return await super().get_artifact(aid, token=token, hydrate=hydrate)
 
-    async def patch(self, path, body, *, token=None, if_match=None):
+    async def update(self, aid, body, *, token=None, if_match=None):
         await asyncio.sleep(0)
-        return await super().patch(path, body, token=token, if_match=if_match)
+        return await super().update(aid, body, token=token, if_match=if_match)
 
 
 def test_two_resumes_at_once_run_the_unfinished_step_once():

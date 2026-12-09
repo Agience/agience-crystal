@@ -134,10 +134,9 @@ class Dispatcher:
             await link_fields.check(self.mantle, self.types, content_type, payload, token)
             # A create its writer named nowhere is titled as its type declares (`titles`).
             payload = await titles.name_new(self.mantle, self.types, content_type, payload, token)
-            # `native` is top-level container creation, which Mantle's `POST /artifacts` serves (no
-            # `container_id`). 2026-10-18: it posted to `/artifacts/containers`, which Mantle no
-            # longer serves, so every collection or workspace created through `/create` was a 405.
-            return await self.mantle.post("/artifacts", payload, token=token)
+            # `native` is top-level container creation: a create with no `container_id` makes a
+            # new top-level artifact the caller owns.
+            return await self._add(payload, token)
         if kind == "mcp_tool":
             return await self._mcp_tool(op, None, payload, token)
         raise HTTPException(status_code=500, detail=f"Unknown dispatch kind '{kind}'")
@@ -293,19 +292,32 @@ class Dispatcher:
             # A blanked title is kept as the type declares (`titles.save`).
             return await titles.save(self.mantle, self.types, content_type, artifact_id, body, token)
         if verb == "read":
-            return await self.mantle.get_artifact(
-                artifact_id, token=token, hydrate=bool((body or {}).get("hydrate")))
+            return await self.mantle.get_artifact(artifact_id, token=token)
         if verb == "delete":
-            return await self.mantle.delete(f"/artifacts/{artifact_id}", token=token)
+            return await self.mantle.delete_artifact(artifact_id, token=token)
         if verb == "trash":
-            return await self.mantle.post(f"/artifacts/{artifact_id}/trash", {}, token=token)
+            return await self.mantle.trash(artifact_id, token=token)
         if verb == "search":
             return await self.mantle.search(body or {}, token=token)
         if verb in ("create", "add"):
-            return await self.mantle.post("/artifacts", body or {}, token=token)
+            return await self._add(body or {}, token)
         raise HTTPException(
             status_code=400,
             detail=f"artifact_crud target '{op.target}' — supported: create, add, read, update, delete, trash, search")
+
+    async def _add(self, body: dict, token) -> Any:
+        """`body` made as a new artifact; or, with `source_artifact_id`, that artifact linked from
+        `container_id` as `relationship`, or held in the container when no relationship is named."""
+        source = str((body or {}).get("source_artifact_id") or "")
+        if not source:
+            return await self.mantle.create(body or {}, token=token)
+        container = str(body.get("container_id") or "")
+        if not container:
+            raise HTTPException(status_code=422,
+                                detail="container_id is required with source_artifact_id")
+        if body.get("relationship"):
+            return await self.mantle.link(container, str(body["relationship"]), source, token=token)
+        return await self.mantle.place(container, source, before=body.get("before_id"), token=token)
 
     @staticmethod
     def _ref_namespace(artifact, body):
@@ -583,8 +595,8 @@ class Dispatcher:
                                     "workflow's steps changed since it ran; run the workflow again")
             record, run_id, open_error = W.resumed_run(record, done), resume, ""
             try:
-                await self.mantle.patch(f"/artifacts/{run_id}", {"context": json.dumps(
-                    W.with_lease(record), ensure_ascii=False)}, token=token, if_match=tag)
+                await self.mantle.update(run_id, {"context": W.with_lease(record)},
+                                         token=token, if_match=tag)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code == 412:
                     raise HTTPException(status_code=409, detail="this run was resumed by another "
@@ -623,9 +635,7 @@ class Dispatcher:
         from crystal import workflow_runner as W
 
         try:
-            await self.mantle.patch(f"/artifacts/{run_id}",
-                                    {"context": json.dumps(W.with_lease(record), ensure_ascii=False)},
-                                    token=token)
+            await self.mantle.update(run_id, {"context": W.with_lease(record)}, token=token)
         except Exception as exc:  # noqa: BLE001 - the run goes on; the close writes it again
             logger.warning("could not save run %s of %s: %s", run_id, wid, _refusal(exc))
 
@@ -634,8 +644,7 @@ class Dispatcher:
         Mantle's reason, so it never stays running with no error. "" when the close was written,
         else that reason, for the answer to name."""
         try:
-            await self.mantle.patch(f"/artifacts/{run_id}",
-                                    {"context": json.dumps(closed, ensure_ascii=False)}, token=token)
+            await self.mantle.update(run_id, {"context": closed}, token=token)
             return ""
         except Exception as exc:  # noqa: BLE001 - the run ran: it is closed failed below
             why = "Mantle refused the run's closing write: " + _refusal(exc)
@@ -645,8 +654,7 @@ class Dispatcher:
         failed.update(status="failed", error=why[:1000],
                       steps=[{k: v for k, v in s.items() if k != "output"} for s in closed.get("steps") or []])
         try:
-            await self.mantle.patch(f"/artifacts/{run_id}",
-                                    {"context": json.dumps(failed, ensure_ascii=False)}, token=token)
+            await self.mantle.update(run_id, {"context": failed}, token=token)
         except Exception as exc:  # noqa: BLE001 - nothing more can be written: the answer says so
             logger.warning("could not mark run %s of %s failed: %s", run_id, wid, _refusal(exc))
         return why
@@ -666,7 +674,7 @@ class Dispatcher:
         except Exception:  # noqa: BLE001 - no link read: make one
             pass
         try:
-            made = await self.mantle.post("/artifacts", {
+            made = await self.mantle.create({
                 "content_type": W.COLLECTION_TYPE,
                 "name": f"Runs — {ctx.get('title') or artifact.get('name') or 'workflow'}"}, token=token)
             runs_to = str((made or {}).get("id") or "")
@@ -675,15 +683,13 @@ class Dispatcher:
         if not runs_to:
             return ""
         try:
-            await self.mantle.post("/artifacts", {"container_id": wid, "source_artifact_id": runs_to,
-                                                  "relationship": "runs"}, token=token)
+            await self.mantle.link(wid, "runs", runs_to, token=token)
         except Exception:  # noqa: BLE001
             logger.warning("could not link Runs %s to %s", runs_to, wid, exc_info=True)
         own = W.context_of(artifact)
         if W.run_block(own):
             try:
-                await self.mantle.patch(f"/artifacts/{wid}", {"context": json.dumps(
-                    {**own, "runs_to": runs_to}, ensure_ascii=False)}, token=token)
+                await self.mantle.update(wid, {"context": {**own, "runs_to": runs_to}}, token=token)
             except Exception:  # noqa: BLE001 - the `runs` link still finds it
                 pass
         return runs_to
@@ -697,9 +703,9 @@ class Dispatcher:
 
         into = await self._runs_of(wid, artifact, ctx, token) or str(workspace_id or "")
         try:
-            made = await self.mantle.post("/artifacts", {
+            made = await self.mantle.create({
                 **({"container_id": into} if into else {}), "content_type": W.RUN_TYPE,
-                "name": record["title"], "context": json.dumps(record, ensure_ascii=False)}, token=token)
+                "name": record["title"], "context": record}, token=token)
             run_id = str((made or {}).get("id") or "")
         except Exception as exc:  # noqa: BLE001 - the run runs; its answer names the refusal
             why = "Mantle refused to record the run: " + _refusal(exc)
@@ -709,8 +715,7 @@ class Dispatcher:
             return "", "Mantle recorded the run under no id"
         if run_id:
             try:
-                await self.mantle.post("/artifacts", {"container_id": run_id, "source_artifact_id": wid,
-                                                      "relationship": "workflow"}, token=token)
+                await self.mantle.link(run_id, "workflow", wid, token=token)
             except Exception:  # noqa: BLE001
                 logger.warning("could not edge run %s to %s", run_id, wid, exc_info=True)
         return run_id, ""

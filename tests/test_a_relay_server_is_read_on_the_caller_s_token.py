@@ -25,10 +25,13 @@ def _host(monkeypatch, *, readable: bool):
         seen.append((request.url.path, bearer))
         if request.url.path == "/internal/personas":
             return httpx.Response(200, json={"personas": []})
-        if request.url.path == f"/artifacts/{SERVER}":
+        if request.url.path == f"/core/nodes/{SERVER}":
             if readable and bearer == f"Bearer {CALLER_MANTLE_TOKEN}":
                 return httpx.Response(200, json={
-                    "id": SERVER, "context": '{"mcp_server": {"kind": "external"}}'})
+                    "id": SERVER, "content_type": "application/vnd.agience.mcp-server+json",
+                    "context": {"mcp_server": {"kind": "external"}}, "content": None,
+                    "created_at": 0.0, "updated_at": 0.0, "version": "1",
+                    "allowed_actions": ["read"]})
             return httpx.Response(404, json={"detail": "Not found"})
         return httpx.Response(404)
 
@@ -62,7 +65,7 @@ def test_an_artifact_the_caller_may_not_read_is_404_and_never_read_as_crystal(mo
     client, seen = _host(monkeypatch, readable=False)
     r = _call(client)
     assert r.status_code == 404
-    reads = [bearer for path, bearer in seen if path.startswith("/artifacts/")]
+    reads = [bearer for path, bearer in seen if path.startswith("/core/nodes/")]
     assert reads == [f"Bearer {CALLER_MANTLE_TOKEN}"]
     assert not any(bearer == f"Bearer {SERVICE_TOKEN}" for path, bearer in seen
                    if path != "/internal/personas")
@@ -73,11 +76,11 @@ def test_an_artifact_the_caller_reads_is_dispatched_by_its_kind(monkeypatch):
     server is refused 501, after the read)."""
     client, seen = _host(monkeypatch, readable=True)
     assert _call(client).status_code == 501
-    assert [b for p, b in seen if p.startswith("/artifacts/")] == [f"Bearer {CALLER_MANTLE_TOKEN}"]
+    assert [b for p, b in seen if p.startswith("/core/nodes/")] == [f"Bearer {CALLER_MANTLE_TOKEN}"]
 
 
 def test_with_no_bearer_there_is_no_read(monkeypatch):
     client, seen = _host(monkeypatch, readable=True)
     r = client.post(f"/{SERVER}/mcp", json={})
     assert r.status_code in (401, 404)
-    assert not [p for p, _ in seen if p.startswith("/artifacts/")]
+    assert not [p for p, _ in seen if p.startswith("/core/nodes/")]

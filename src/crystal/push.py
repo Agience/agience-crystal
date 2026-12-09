@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -64,8 +63,12 @@ _DEF_FIELDS = ("id", "content_type", "state", "offer", "needs",
                "content_ref", "entry", "created_by")
 
 
+class PushRefused(RuntimeError):
+    """A push that cannot authenticate to Mantle, so it sends nothing."""
+
+
 def _service_token() -> Optional[str]:
-    """Sign the delegation JWT described in the module docstring, or None (dev only)."""
+    """Sign the delegation JWT described in the module docstring."""
     from prism.trust import service_identity as si
     try:
         si.get_service_identity()
@@ -89,23 +92,26 @@ class _MantleArtifactClient:
     """
 
     def __init__(self, base: str | None = None) -> None:
-        self._base = (base or os.getenv("MANTLE_URI") or "http://localhost:8081").rstrip("/")
+        from crystal import config
+
+        self._base = (base or config.MANTLE_URI).rstrip("/")
         self._token: Optional[str] = None
         self._catalog_id: Optional[str] = None
         self._existing: Optional[Dict[str, Tuple[str, Dict[str, Any]]]] = None
 
     def _headers(self) -> Dict[str, str]:
-        h = {"Content-Type": "application/json"}
+        """The request headers, with the service token. A push with no token is refused: Mantle
+        would answer it as nobody, and an operator catalogue written as nobody is not one."""
         if self._token is None:
             try:
-                self._token = _service_token()
-            except Exception as e:
-                log.debug("service JWT unavailable (%s: %s); pushing unauthenticated (dev only)",
-                          type(e).__name__, e)
-                self._token = ""                     # don't retry per request
-        if self._token:
-            h["Authorization"] = "Bearer %s" % self._token
-        return h
+                self._token = _service_token() or ""
+            except Exception as e:  # noqa: BLE001 — every cause is the same refusal
+                log.error("push refused: no service token (%s: %s)", type(e).__name__, e)
+                raise PushRefused("no service token for Mantle") from e
+            if not self._token:
+                log.error("push refused: the service token is empty")
+                raise PushRefused("no service token for Mantle")
+        return {"Content-Type": "application/json", "Authorization": "Bearer %s" % self._token}
 
     # -- HTTP ------------------------------------------------------------------
     def _get(self, path: str, params: Optional[Dict[str, str]] = None):
@@ -253,7 +259,7 @@ def _attempt(operators: List[Dict[str, Any]], base: str | None = None) -> Tuple[
     """One push of schema-valid definitions: (count, "") on success, else (sentinel, the error).
 
     A transport error or a 5xx is Mantle not answering yet: PUSH_FAILED, retried. A 4xx is Mantle
-    answering no: PUSH_REFUSED, not retried."""
+    answering no, and a push with no service token sends nothing: PUSH_REFUSED, not retried."""
     try:
         reg = OperatorRegistry(_MantleArtifactClient(base))
         n = 0
@@ -265,6 +271,8 @@ def _attempt(operators: List[Dict[str, Any]], base: str | None = None) -> Tuple[
         status = e.response.status_code if e.response is not None else 0
         err = "HTTP %d from %s" % (status, e.request.url if e.request is not None else "mantle")
         return (PUSH_REFUSED if 400 <= status < 500 else PUSH_FAILED), err
+    except PushRefused as e:
+        return PUSH_REFUSED, str(e)
     except Exception as e:
         return PUSH_FAILED, "%s: %s" % (type(e).__name__, e)
 

@@ -42,7 +42,7 @@ def _no_http(monkeypatch, fail=None):
     calls = _Calls(fail)
     for verb in ("get", "post", "patch"):
         monkeypatch.setattr(push_mod.requests, verb, calls)
-    monkeypatch.setattr(push_mod, "_service_token", lambda: "")
+    monkeypatch.setattr(push_mod, "_service_token", lambda: "service-token")
     # The collection id comes from the install's namespace; pinned so the push reaches HTTP.
     monkeypatch.setattr(push_mod, "platform_operators_id", lambda: "platform-operators")
     return calls

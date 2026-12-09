@@ -64,12 +64,12 @@ def _key(item: dict) -> str:
 
 
 async def mine(mantle: Any, types: TypeRegistry, content_type: str, token: Optional[str]) -> Any:
-    """The caller's recents collection. Stored under the type's identity, so the first call creates
-    it and every later one finds it; a write that changes nothing stores nothing."""
+    """The caller's recents collection. Kept under the type's identity, so the first call creates
+    it and every later one finds it; a call that changes nothing writes nothing."""
     s = spec(types, content_type)
-    return await mantle.post("/artifacts", {"content_type": content_type,
-                                            "identity": str(s.get("identity") or "recents"),
-                                            "name": str(s.get("name") or "Recents")}, token=token)
+    return await mantle.create_once({"content_type": content_type,
+                                     "name": str(s.get("name") or "Recents")},
+                                    str(s.get("identity") or "recents"), token=token)
 
 
 async def run(mantle: Any, types: TypeRegistry, content_type: str, recents_id: str, body: dict,
@@ -93,17 +93,15 @@ async def run(mantle: Any, types: TypeRegistry, content_type: str, recents_id: s
     # Newer than every generation held, so a visit within the same millisecond still supersedes.
     newest = max((-_rank(i, link)[0] for i in links), default=0)
     generation = f"{link}.{max(time.time_ns() // 1_000_000, newest + 1)}"
-    await mantle.post("/artifacts", {"container_id": recents_id, "source_artifact_id": visited,
-                                     "relationship": f"{generation}.0"}, token=token)
+    await mantle.link(recents_id, f"{generation}.0", visited, token=token)
     n = 1
     for aid in rest[:keep - 1]:
         try:
-            await mantle.post("/artifacts", {"container_id": recents_id, "source_artifact_id": aid,
-                                             "relationship": f"{generation}.{n}"}, token=token)
+            await mantle.link(recents_id, f"{generation}.{n}", aid, token=token)
             n += 1
         except httpx.HTTPStatusError:
             pass        # one opened earlier that is gone or archived since is dropped
     for rel in stale:
         if not rel.startswith(generation):
-            await mantle.delete(f"/artifacts/{recents_id}/links/{rel}", token=token)
+            await mantle.unlink(recents_id, rel, token=token)
     return {"items": (await listed(mantle, link, recents_id, token))[:keep]}

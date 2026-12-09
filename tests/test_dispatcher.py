@@ -28,17 +28,17 @@ class FakeMantle:
         self.calls.append(("get", aid, token))
         return self.artifact
 
-    async def patch(self, path, body, *, token=None):
-        self.calls.append(("patch", path, body, token))
-        return {"patched": True}
+    async def update(self, aid, body, *, token=None, if_match=None):
+        self.calls.append(("update", aid, body, token))
+        return {"updated": True}
 
-    async def post(self, path, body, *, token=None):
-        self.calls.append(("post", path, body, token))
-        return {"posted": True}
+    async def create(self, body, *, token=None):
+        self.calls.append(("create", body, token))
+        return {"created": True}
 
-    async def delete(self, path, *, token=None):
-        self.calls.append(("delete", path, token))
-        return {"deleted": True}
+    async def delete_artifact(self, aid, *, token=None):
+        self.calls.append(("delete", aid, token))
+        return {"deleted": [aid]}
 
     async def search(self, body, *, token=None):
         self.calls.append(("search", body, token))
@@ -67,12 +67,12 @@ def _registry():
     return reg
 
 
-def test_artifact_crud_update_routes_to_patch():
+def test_artifact_crud_update_routes_to_update():
     m = FakeMantle(ARTIFACT)
     d = Dispatcher(m, _registry(), Topology())
     res = asyncio.run(d.dispatch("a1", "commit", {"context": "{}"}, token="tok"))
-    assert res == {"patched": True}
-    assert any(c[0] == "patch" and c[3] == "tok" for c in m.calls)
+    assert res == {"updated": True}
+    assert any(c[0] == "update" and c[1] == "a1" and c[3] == "tok" for c in m.calls)
 
 
 def test_mcp_tool_routes_to_persona_endpoint():
@@ -104,7 +104,8 @@ def _guarded_registry():
 
 def test_requires_grant_allowed_checks_then_dispatches():
     m = FakeMantle(ARTIFACT, access_allowed=True)
-    topo = Topology(); topo.register("aria", "http://aria/mcp")
+    topo = Topology()
+    topo.register("aria", "http://aria/mcp")
     mcp = FakeMcp()
     d = Dispatcher(m, _guarded_registry(), topo, mcp=mcp)
     res = asyncio.run(d.dispatch("a1", "run", {}, token="tok"))
@@ -114,7 +115,8 @@ def test_requires_grant_allowed_checks_then_dispatches():
 
 def test_requires_grant_denied_is_403_and_never_dispatches():
     m = FakeMantle(ARTIFACT, access_allowed=False)
-    topo = Topology(); topo.register("aria", "http://aria/mcp")
+    topo = Topology()
+    topo.register("aria", "http://aria/mcp")
     mcp = FakeMcp()
     d = Dispatcher(m, _guarded_registry(), topo, mcp=mcp)
     with pytest.raises(HTTPException) as e:
@@ -127,7 +129,8 @@ def test_requires_grant_read_is_proven_by_the_fetch():
     # The artifact fetch under the caller's token IS Mantle's read decision —
     # no second round-trip for requires_grant == "read".
     m = FakeMantle(ARTIFACT, access_allowed=False)           # would deny if asked
-    topo = Topology(); topo.register("aria", "http://aria/mcp")
+    topo = Topology()
+    topo.register("aria", "http://aria/mcp")
     mcp = FakeMcp()
     d = Dispatcher(m, _guarded_registry(), topo, mcp=mcp)
     res = asyncio.run(d.dispatch("a1", "view", {}, token="tok"))
@@ -182,35 +185,33 @@ def _create_registry():
     return reg
 
 
-def test_create_native_routes_to_the_artifacts_primitive():
-    """A top-level container is created by Mantle's `POST /artifacts`; `/artifacts/containers` is
-    gone (2026-10-18: every `/create` of a collection or workspace answered 405)."""
+def test_create_native_routes_to_the_core_create():
+    """A top-level container is a core create with no container."""
     m = FakeMantle(None)
     d = Dispatcher(m, _create_registry(), Topology())
     res = asyncio.run(d.create("app/container", {"name": "Proj"}, token="tok"))
-    assert res == {"posted": True}
-    post = next(c for c in m.calls if c[0] == "post")
-    assert post[1] == "/artifacts"
-    assert post[2]["content_type"] == "app/container"   # injected from the route
-    assert post[2]["name"] == "Proj"
-    assert post[3] == "tok"
+    assert res == {"created": True}
+    made = next(c for c in m.calls if c[0] == "create")
+    assert made[1]["content_type"] == "app/container"   # injected from the route
+    assert made[1]["name"] == "Proj"
+    assert not made[1].get("container_id")
+    assert made[2] == "tok"
 
 
-def test_create_artifact_crud_routes_to_artifacts():
+def test_create_artifact_crud_routes_to_the_core_create():
     m = FakeMantle(None)
     d = Dispatcher(m, _create_registry(), Topology())
     asyncio.run(d.create("app/doc", {"container_id": "c1"}, token="t"))
-    post = next(c for c in m.calls if c[0] == "post")
-    assert post[1] == "/artifacts"
+    made = next(c for c in m.calls if c[0] == "create")
+    assert made[1]["container_id"] == "c1"
 
 
 def test_create_no_op_defaults_to_child_insert():
     m = FakeMantle(None)
     d = Dispatcher(m, _create_registry(), Topology())
     asyncio.run(d.create("app/unknown", {"container_id": "c1"}, token="t"))
-    post = next(c for c in m.calls if c[0] == "post")
-    assert post[1] == "/artifacts"
-    assert post[2]["content_type"] == "app/unknown"
+    made = next(c for c in m.calls if c[0] == "create")
+    assert made[1]["content_type"] == "app/unknown"
 
 
 def test_create_mcp_tool_routes_to_persona():
@@ -240,8 +241,8 @@ def _describer_registry():
 
 
 class FakeMantleWithId(FakeMantle):
-    async def post(self, path, body, *, token=None):
-        self.calls.append(("post", path, body, token))
+    async def create(self, body, *, token=None):
+        self.calls.append(("create", body, token))
         return {"id": "new-artifact-1", "content_type": body.get("content_type")}
 
 

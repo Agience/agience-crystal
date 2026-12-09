@@ -37,6 +37,7 @@
     "default_state": "edit",
     "is_container": false,
     "creatable": true,
+    "everyday": true,
     "viewer": "text-markdown",
     "layout": [
       {

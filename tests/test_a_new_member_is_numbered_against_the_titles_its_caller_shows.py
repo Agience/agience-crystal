@@ -41,6 +41,11 @@ def test_the_second_untitled_member_is_numbered_against_the_first_its_caller_sho
     assert "beside" not in got
 
 
+def test_a_title_its_type_gave_is_marked_as_a_placeholder_for_the_first_line():
+    got = _named({"container_id": "c1", "content": "", "content_type": "text/markdown"})
+    assert json.loads(got["context"])["titled_by"] == "type"
+
+
 def test_what_the_caller_shows_goes_no_further_than_the_naming():
     got = _named({"container_id": "c1", "content": "# Mine", "content_type": "text/markdown",
                   "beside": ["Untitled Markdown"]})

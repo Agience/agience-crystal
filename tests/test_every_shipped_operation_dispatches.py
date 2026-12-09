@@ -38,17 +38,17 @@ class FakeMantle:
         self.calls.append(("get", aid))
         return self.artifact
 
-    async def patch(self, path, body, *, token=None):
-        self.calls.append(("patch", path))
-        return {"patched": True}
+    async def update(self, aid, body, *, token=None, if_match=None):
+        self.calls.append(("update", aid))
+        return {"updated": True}
 
-    async def post(self, path, body, *, token=None):
-        self.calls.append(("post", path))
-        return {"posted": True}
+    async def create(self, body, *, token=None):
+        self.calls.append(("create",))
+        return {"created": True}
 
-    async def delete(self, path, *, token=None):
-        self.calls.append(("delete", path))
-        return {"deleted": True}
+    async def delete_artifact(self, aid, *, token=None):
+        self.calls.append(("delete", aid))
+        return {"deleted": [aid]}
 
     async def search(self, body, *, token=None):
         self.calls.append(("search",))

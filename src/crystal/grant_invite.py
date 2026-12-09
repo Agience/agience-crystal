@@ -3,8 +3,8 @@ container and read by the person it names.
 
 Origin makes the invite, in the inviter's Origin session, and answers its id. Creating this artifact
 names that id and the container it goes in. What it records about the invite (the resource and the
-actions) is read from the invite's own grant row in Mantle with the inviter's token, never from the
-request, so the role the invitee is offered is the one Origin holds. The inviter's session then asks
+actions, and who made it) is read from the invite's own grant row in Mantle with the inviter's
+token, never from the request, so the role the invitee is offered is the one Origin holds. The inviter's session then asks
 Origin to let the invitee read it (`POST /auth/me/authority/invites/{id}/record`).
 
 Accepting and declining change authority, so they are carried out in the invitee's own Origin
@@ -66,10 +66,9 @@ async def create(mantle: Any, types: TypeRegistry, content_type: str, body: dict
     title = f"Invite to {resource_name}"
     record = {"title": title, "invite_id": invite_id, "resource_id": resource_id,
               "resource_name": resource_name, "actions": actions_of(grant),
-              "expires_at": grant.get("expires_at")}
-    return await mantle.post("/artifacts", {"content_type": content_type, "name": title,
-                                            "container_id": container_id,
-                                            "context": json.dumps(record)}, token=token)
+              "expires_at": grant.get("expires_at"), "from": grant.get("granted_by")}
+    return await mantle.create({"content_type": content_type, "name": title,
+                                "container_id": container_id, "context": record}, token=token)
 
 
 def _offered_item(item: dict) -> dict:
@@ -77,7 +76,7 @@ def _offered_item(item: dict) -> dict:
     return {"id": item.get("id"), "invite_id": ctx.get("invite_id"),
             "resource_id": ctx.get("resource_id"), "resource_name": ctx.get("resource_name"),
             "actions": list(ctx.get("actions") or []), "expires_at": ctx.get("expires_at"),
-            "from": item.get("created_by")}
+            "from": ctx.get("from") or item.get("created_by")}
 
 
 async def offered(mantle: Any, content_type: str, token: Optional[str]) -> dict:

@@ -53,12 +53,12 @@ class LinkMantle:
     async def my_access(self, rid, action, *, token=None):
         return True
 
-    async def patch(self, path, body, *, token=None):
-        self.writes.append(("patch", path, body))
-        return {"id": path.rsplit("/", 1)[-1]}
+    async def update(self, aid, body, *, token=None, if_match=None):
+        self.writes.append(("update", aid, body))
+        return {"id": aid}
 
-    async def post(self, path, body, *, token=None):
-        self.writes.append(("post", path, body))
+    async def create(self, body, *, token=None):
+        self.writes.append(("create", None, body))
         return {"id": "new"}
 
 
@@ -75,7 +75,7 @@ def test_the_type_s_link_fields_are_read_from_its_schema(registry):
 def test_a_link_inside_its_vocabulary_is_written(registry):
     m = LinkMantle()
     _update(registry, m, {"target": {"artifact_id": "w1"}, "results_to": "n1"})
-    assert [w[:2] for w in m.writes] == [("patch", "/artifacts/t1")]
+    assert [w[:2] for w in m.writes] == [("update", "t1")]
 
 
 def test_a_link_outside_its_vocabulary_is_a_422_naming_the_field(registry):

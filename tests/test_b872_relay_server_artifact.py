@@ -1,7 +1,8 @@
 """B-872: a relay socket registers its server artifact, a drop marks it offline, and a call reaches
 another principal's socket only with an Invoke grant on that artifact.
 
-Everything here is a fake: the registry, the desktop socket, the Mantle lookup and the Invoke check.
+Everything here is a fake: the registry, the desktop socket, the Mantle lookup and the Invoke check;
+the registry's own writes go through a real `MantleClient` to a core held in memory.
 """
 
 from __future__ import annotations
@@ -10,9 +11,11 @@ import asyncio
 import base64
 import json
 
+import httpx
 import pytest
 
 from crystal.gateway_middleware import UniversalMCPGatewayMiddleware
+from crystal.mantle import MantleClient
 from crystal.relay_manager import RelayManager
 from crystal.relay_registry import MantleRelayRegistry, relay_identity
 
@@ -165,48 +168,83 @@ def test_without_the_check_only_the_owner_reaches_the_socket():
     asyncio.run(run())
 
 
-class FakeMantle:
+class FakeCore:
+    """Mantle's core over HTTP, holding nodes in memory, behind a real `MantleClient`."""
+
     def __init__(self) -> None:
+        self.nodes: dict[str, dict] = {}
         self.calls: list[tuple] = []
 
-    async def post(self, path, body, *, token=None):
-        self.calls.append(("post", path, body, token))
-        return {"id": SERVER}
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path, bearer = request.url.path, request.headers.get("authorization", "")
+        self.calls.append((request.method, path, bearer))
+        if request.method == "GET" and path == "/core/roots":
+            ct = request.url.params.get("content_type")
+            return httpx.Response(200, json={"items": [n for n in self.nodes.values()
+                                                       if n["content_type"] == ct]})
+        if request.method == "POST" and path == "/core/nodes":
+            body = json.loads(request.content)
+            nid = SERVER if not self.nodes else f"other-{len(self.nodes)}"
+            self.nodes[nid] = {"id": nid, "content_type": body["content_type"],
+                               "context": body["context"], "content": body.get("content"),
+                               "created_at": 0.0, "updated_at": 0.0, "version": "1",
+                               "allowed_actions": ["admin", "read", "update"]}
+            return httpx.Response(201, json=self.nodes[nid])
+        nid = path.rsplit("/", 1)[-1]
+        if nid not in self.nodes:
+            return httpx.Response(404, json={"detail": "not found"})
+        if request.method == "GET":
+            return httpx.Response(200, json=self.nodes[nid])
+        if request.method == "PUT":
+            self.nodes[nid]["context"] = json.loads(request.content)["context"]
+            return httpx.Response(200, json=self.nodes[nid])
+        return httpx.Response(405)
 
-    async def patch(self, path, body, *, token=None):
-        self.calls.append(("patch", path, body, token))
-        return {}
+
+def _client(core: FakeCore) -> MantleClient:
+    m = MantleClient("https://mantle.test")
+    m._client = httpx.AsyncClient(base_url="https://mantle.test", transport=httpx.MockTransport(core))
+    return m
 
 
 def test_mantle_registry_writes_one_artifact_per_owner_as_the_owner():
     async def run():
-        mantle = FakeMantle()
+        core = FakeCore()
 
         async def exchange(tok):
             return "owner-mantle-token" if tok == "relay-delegation" else None
 
-        reg = MantleRelayRegistry(mantle, exchange)
+        reg = MantleRelayRegistry(_client(core), exchange)
         assert await reg.register(user_id=OWNER, token="relay-delegation") == SERVER
+        node = core.nodes[SERVER]
+        assert node["content_type"] == "application/vnd.agience.mcp-server+json"
+        assert node["context"]["identity"] == relay_identity(OWNER)
+        assert node["context"]["mcp_server"] == {"kind": "relay", "online": True}
+
         await reg.offline(server_id=SERVER, user_id=OWNER, token="relay-delegation")
-        (_, path, body, tok), (_, ppath, pbody, ptok) = mantle.calls
-        assert (path, tok, ptok) == ("/artifacts", "owner-mantle-token", "owner-mantle-token")
-        assert body["identity"] == relay_identity(OWNER)
-        assert body["content_type"] == "application/vnd.agience.mcp-server+json"
-        assert body["context"]["mcp_server"] == {"kind": "relay", "online": True}
-        assert ppath == f"/artifacts/{SERVER}"
-        assert pbody["context"]["mcp_server"]["online"] is False
+        assert node["context"]["mcp_server"]["online"] is False
+        assert node["context"]["identity"] == relay_identity(OWNER), "an offline write keeps it"
+
+        # A reconnect finds the same artifact and marks it online: no second one is made.
+        assert await reg.register(user_id=OWNER, token="relay-delegation") == SERVER
+        assert list(core.nodes) == [SERVER]
+        assert node["context"]["mcp_server"]["online"] is True
+        assert {bearer for _, _, bearer in core.calls} == {"Bearer owner-mantle-token"}
+        assert [(m, p) for m, p, _ in core.calls if m != "GET"] == [
+            ("POST", "/core/nodes"), ("PUT", f"/core/nodes/{SERVER}"),
+            ("PUT", f"/core/nodes/{SERVER}")]
     asyncio.run(run())
 
 
 def test_mantle_registry_refused_exchange_registers_nothing():
     async def run():
-        mantle = FakeMantle()
+        core = FakeCore()
 
         async def exchange(_tok):
             return None
 
-        reg = MantleRelayRegistry(mantle, exchange)
+        reg = MantleRelayRegistry(_client(core), exchange)
         assert await reg.register(user_id=OWNER, token="relay-delegation") is None
         await reg.offline(server_id=SERVER, user_id=OWNER, token="relay-delegation")
-        assert mantle.calls == []
+        assert core.calls == []
     asyncio.run(run())

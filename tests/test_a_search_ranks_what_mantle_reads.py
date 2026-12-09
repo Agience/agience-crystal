@@ -68,6 +68,29 @@ def test_an_exact_title_leads():
     assert ids[0] == "exact"
 
 
+COLLECTION_CT = "application/vnd.agience.collection+json"
+WORKSPACE_CT = "application/vnd.agience.workspace+json"
+
+
+def test_a_picker_finds_a_collection_by_its_full_name_among_many_like_it():
+    """A picker's query names the types it lists. Among 50 collections named alike, the oldest one
+    typed in full still leads: its title is compared with the query's words, not its filter."""
+    hits = [_hit(f"c{i:02d}", ["member", "check"], by="me", when=f"2026-12-05T04:{i:02d}",
+                 title=f"Members check 2026120504{i:02d}") for i in range(50)]
+    hits[0]["matched"].append("202612050400")
+    hits.sort(key=lambda h: h["modified_time"], reverse=True)          # Mantle reads newest first
+    ids, _, _ = _run(hits, query=f"Members check 202612050400 type:{COLLECTION_CT},{WORKSPACE_CT}",
+                     rank=["title", "own", "recency"], token=_token("me"))
+    assert ids[0] == "c00"
+
+
+def test_a_title_is_compared_with_the_query_s_words_alone():
+    assert search._words(f"Members check 7 type:{COLLECTION_CT},{WORKSPACE_CT}") == "members check 7"
+    assert search._words('Plan trip !tag:old tag:="two words" @sort:recency') == "plan trip"
+    assert search._words('="Plan Trip"') == "plan trip"
+    assert search._words("Note: plan") == "note: plan"
+
+
 def test_the_search_reads_newest_first_and_pages_until_total():
     hits = [_hit(f"h{i:04d}", ["plan"]) for i in range(450)]
     ids, mantle, out = _run(hits, rank=["recency"], size=5)

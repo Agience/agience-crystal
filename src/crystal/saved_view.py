@@ -60,13 +60,12 @@ async def save(mantle: Any, types: TypeRegistry, content_type: str, body: dict,
     title = str(_context(target).get("title") or target.get("name") or "")
     name = str(body.get("name") or str(s.get("name") or "{title} view").replace("{title}", title).strip())
     payload: dict = {"content_type": content_type, "name": name,
-                     "context": json.dumps({"title": name, "choices": dict(body.get("choices") or {})})}
+                     "context": {"title": name, "choices": dict(body.get("choices") or {})}}
     if body.get("container_id"):
         payload["container_id"] = str(body["container_id"])
-    made = await mantle.post("/artifacts", payload, token=token)
+    made = await mantle.create(payload, token=token)
     view_id = _id(made)
-    await mantle.post("/artifacts", {"container_id": view_id, "source_artifact_id": target_id,
-                                     "relationship": link}, token=token)
+    await mantle.link(view_id, link, target_id, token=token)
     return made
 
 

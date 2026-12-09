@@ -8,7 +8,7 @@ from crystal.dispatcher import _upstream
 
 
 def _refusal(status, **kw):
-    request = httpx.Request("PATCH", "http://mantle/artifacts/a")
+    request = httpx.Request("PUT", "http://mantle/core/nodes/a")
     return httpx.HTTPStatusError("refused", request=request,
                                  response=httpx.Response(status, request=request, **kw))
 
@@ -24,5 +24,5 @@ def test_a_structured_detail_is_kept_whole():
 
 
 def test_without_a_detail_the_status_and_path_are_named():
-    assert _upstream(_refusal(502, text="bad gateway")).detail == "upstream 502 from /artifacts/a"
-    assert _upstream(_refusal(500, json={"error": "x"})).detail == "upstream 500 from /artifacts/a"
+    assert _upstream(_refusal(502, text="bad gateway")).detail == "upstream 502 from /core/nodes/a"
+    assert _upstream(_refusal(500, json={"error": "x"})).detail == "upstream 500 from /core/nodes/a"

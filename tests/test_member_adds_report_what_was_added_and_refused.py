@@ -16,13 +16,14 @@ class Mantle:
         self.refuse = refuse
         self.posts = []
 
-    async def post(self, path, body, *, token=None):
-        self.posts.append(body["source_artifact_id"])
-        if body["source_artifact_id"] in self.refuse:
+    async def place(self, container_id, aid, *, before=None, token=None):
+        assert container_id == "col-1"
+        self.posts.append(aid)
+        if aid in self.refuse:
             raise httpx.HTTPStatusError(
                 "403", request=httpx.Request("POST", "http://m"),
                 response=httpx.Response(403, json={"detail": "You may not add this artifact"}))
-        return {"id": body["source_artifact_id"]}
+        return {"id": aid}
 
 
 def test_a_refused_third_member_returns_the_first_two_as_added():
@@ -35,7 +36,7 @@ def test_a_refused_third_member_returns_the_first_two_as_added():
 
 def test_a_refusal_with_no_detail_names_its_status():
     class Bare(Mantle):
-        async def post(self, path, body, *, token=None):
+        async def place(self, container_id, aid, *, before=None, token=None):
             raise httpx.HTTPStatusError("500", request=httpx.Request("POST", "http://m"),
                                         response=httpx.Response(500, text="boom"))
     got = asyncio.run(drop.add_members(Bare(set()), "col-1", {"artifacts": ["a"]}, "tok"))

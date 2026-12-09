@@ -43,13 +43,13 @@ class KeptMantle:
     async def my_access(self, rid, action, *, token=None):
         return True
 
-    async def post(self, path, body, *, token=None):
-        self.calls.append(("post", path))
-        return {"ok": True}
+    async def trash(self, aid, *, token=None):
+        self.calls.append(("trash", aid))
+        return {"id": aid, "state": "archived"}
 
-    async def delete(self, path, *, token=None):
-        self.calls.append(("delete", path))
-        return {"deleted": True}
+    async def delete_artifact(self, aid, *, token=None):
+        self.calls.append(("delete", aid))
+        return {"deleted": [aid]}
 
 
 def run(registry, m, aid, op):
@@ -79,14 +79,14 @@ def test_a_later_workspace_is_trashed_and_deleted(registry):
     m = KeptMantle()
     run(registry, m, "w2", "trash")
     run(registry, m, "w2", "delete")
-    assert m.calls == [("post", "/artifacts/w2/trash"), ("delete", "/artifacts/w2")]
+    assert m.calls == [("trash", "w2"), ("delete", "w2")]
 
 
 def test_a_type_that_declares_nothing_kept_keeps_nothing(registry):
     m = KeptMantle()
     assert kept.spec(registry, COL) == {}
     run(registry, m, "c1", "trash")
-    assert m.calls == [("post", "/artifacts/c1/trash")]
+    assert m.calls == [("trash", "c1")]
 
 
 def test_the_listing_marks_the_kept_and_drops_what_it_refuses(registry):

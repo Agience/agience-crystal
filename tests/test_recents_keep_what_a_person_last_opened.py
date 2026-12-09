@@ -39,22 +39,21 @@ class LinkMantle:
         return [{"id": a, "relationship": r} for r, a in self.held.items()
                 if r == name or r.startswith(name + ".")]
 
-    async def delete(self, path, *, token=None):
-        name = path.rsplit("/", 1)[1]
-        self.deletes.append(name)
-        for r in [r for r in self.held if r == name or r.startswith(name + ".")]:
-            del self.held[r]
-        return {"removed": 1}
+    async def unlink(self, aid, relationship, *, token=None):
+        self.deletes.append(relationship)
+        removed = 1 if self.held.pop(relationship, None) else 0
+        return {"id": aid, "relationship": relationship, "removed": removed}
 
-    async def post(self, path, body, *, token=None):
-        self.posts.append(body)
-        if "source_artifact_id" not in body:
-            return {"id": "mine", "content_type": body["content_type"]}
-        if body["source_artifact_id"] in self.gone:
+    async def create_once(self, body, identity, *, token=None):
+        self.posts.append((body, identity))
+        return {"id": "mine", "content_type": body["content_type"]}
+
+    async def link(self, aid, relationship, target, *, token=None):
+        if target in self.gone:
             raise httpx.HTTPStatusError("409", request=httpx.Request("POST", "http://m"),
                                         response=httpx.Response(409))
-        self.held[body["relationship"]] = body["source_artifact_id"]
-        return {"id": body["source_artifact_id"]}
+        self.held[relationship] = target
+        return {"id": target, "relationship": relationship}
 
 
 def visit(d, aid):
@@ -90,7 +89,7 @@ def test_a_person_s_recents_are_found_by_the_type_s_identity(registry):
     m = LinkMantle()
     got = asyncio.run(Dispatcher(m, registry, Topology()).create(RECENTS, {}, token="tok"))
     assert got["id"] == "mine"
-    assert m.posts == [{"content_type": RECENTS, "identity": "recents", "name": "Recents"}]
+    assert m.posts == [({"content_type": RECENTS, "name": "Recents"}, "recents")]
 
 
 def test_a_refused_visit_leaves_the_old_recents_intact(registry):

@@ -149,7 +149,7 @@ async def _gateway_persona_count() -> Optional[int]:
     """
     import httpx
 
-    base = (os.getenv("CRYSTAL_URI") or "http://localhost:8085").rstrip("/")
+    base = _config.CRYSTAL_URI
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(f"{base}/health")

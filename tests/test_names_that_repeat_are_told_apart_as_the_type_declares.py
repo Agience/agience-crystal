@@ -49,14 +49,15 @@ def test_workspaces_are_told_apart_by_the_least_part_of_when_each_was_made():
         _w("e", "Notes", "2026-11-03T09:01:05Z"),
     ])
     assert got == {"a": {"label_at": "day"}, "b": {"label_at": "day"},
-                   "c": {"label_at": "minute"}, "d": {"label_at": "second"},
-                   "e": {"label_at": "second"}}
+                   "c": {"label_at": "minute"}, "d": {"label_at": "minute"},
+                   "e": {"label_at": "minute", "label_n": 2}}
 
 
-def test_workspaces_alike_to_the_second_are_numbered_from_two():
+def test_workspaces_made_in_one_minute_are_numbered_from_two_and_never_shown_by_the_second():
     got = marks.by_made([_w("a", "Notes", "2026-11-03T09:01:05Z"),
-                         _w("b", "Notes", "2026-11-03T09:01:05Z"), _w("c", "Notes")])
-    assert got == {"a": {"label_at": "second"}, "b": {"label_at": "second", "label_n": 2}}
+                         _w("b", "Notes", "2026-11-03T09:01:40Z"), _w("c", "Notes")])
+    assert got == {"a": {"label_at": "minute"}, "b": {"label_at": "minute", "label_n": 2}}
+    assert "second" not in json.dumps(got)
 
 
 def test_an_unnamed_workspace_shares_the_name_the_type_gives_it():

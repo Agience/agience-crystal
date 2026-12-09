@@ -56,10 +56,11 @@ class InviteMantle:
         ids = (self.readable if action == "read" else self.changeable).get(token, ())
         return [self.made[i] for i in ids if self.made[i].get("content_type") == ct]
 
-    async def post(self, path, body, *, token=None):
-        self.posts.append((path, body))
+    async def create(self, body, *, token=None):
+        self.posts.append(body)
         aid = f"a{len(self.made)}"
-        self.made[aid] = {"id": aid, "created_by": "ann", **body}
+        # The client answers a context as its JSON string; a core node names no author.
+        self.made[aid] = {"id": aid, **body, "context": json.dumps(body.get("context") or {})}
         return self.made[aid]
 
 

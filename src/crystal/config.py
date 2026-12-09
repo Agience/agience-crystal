@@ -24,6 +24,9 @@ TYPE_CONTENT_TYPE = os.getenv("TYPE_CONTENT_TYPE", "application/vnd.agience.type
 # Listen port.
 CRYSTAL_PORT = _int("CRYSTAL_PORT", 8085)
 
+# Where the gateway is reached, by the host (its health probe) and by type registration.
+CRYSTAL_URI = os.getenv("CRYSTAL_URI", "http://localhost:8085").rstrip("/")
+
 # The largest request body the gateway reads on `POST /register`, `POST /create` and
 # `POST /artifacts/{id}/op/{op}`, in bytes. These bodies are parsed into Python objects in this
 # process, which costs several times their size; content larger than this goes to Mantle's

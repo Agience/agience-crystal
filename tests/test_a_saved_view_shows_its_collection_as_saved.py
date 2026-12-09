@@ -47,13 +47,15 @@ class ViewMantle:
             return [{"id": "n2", "content_type": "text/plain", "state": "archived", "name": "old"}]
         return [{"id": "n1", "content_type": "text/plain", "state": "live", "name": "new"}]
 
-    async def post(self, path, body, *, token=None):
+    async def link(self, aid, relationship, target, *, token=None):
+        self.held[(aid, relationship)] = target
+        return {"id": target, "relationship": relationship}
+
+    async def create(self, body, *, token=None):
         self.posts.append(body)
-        if "source_artifact_id" in body:
-            self.held[(body["container_id"], body["relationship"])] = body["source_artifact_id"]
-            return {"id": body["source_artifact_id"]}
         vid = f"v{len(self.made)}"
-        self.made[vid] = {"id": vid, **body}
+        # The client answers a context as its JSON string.
+        self.made[vid] = {"id": vid, **body, "context": json.dumps(body.get("context") or {})}
         return self.made[vid]
 
 

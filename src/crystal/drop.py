@@ -8,6 +8,12 @@ A type declares under `drop`:
 
 Dropping sends the ids; this keeps those whose type is accepted and runs the op with them. An id
 the caller cannot read, or of a type not accepted, is refused and named in the answer.
+
+A drop whose op is the native `members.add` is not run here. That op writes on Crystal's own
+delegation, which Origin allows only as a link that conducts nothing, so a person's drop written
+here would list the artifact to a collaborator who cannot open it. The person's client adds such a
+drop in their own session, through the one membership call every other add uses, and this answers
+409 to a drop sent for it.
 """
 from __future__ import annotations
 
@@ -62,6 +68,11 @@ async def receive(mantle: Any, types: TypeRegistry, content_type: str, artifact_
     me = await mantle.get_artifact(artifact_id, token=token)
     if (me or {}).get("state") == "archived":
         raise HTTPException(status_code=409, detail="An archived artifact takes no drops")
+    declared = types.resolve_operation(content_type, op)
+    if declared is not None and declared.kind == "native" and declared.target == "members.add":
+        raise HTTPException(status_code=409, detail=(
+            "A drop that adds members is written in your own session: add them through the "
+            "collection's membership call"))
     keep: List[str] = []
     refused: List[str] = []
     for aid in _ids(body):
@@ -89,8 +100,7 @@ async def add_members(mantle: Any, container_id: str, body: dict, token: Optiona
     refused: List[dict] = []
     for aid in [str(a) for a in (body or {}).get("artifacts") or [] if a]:
         try:
-            await mantle.post("/artifacts", {"container_id": container_id, "source_artifact_id": aid},
-                              token=token)
+            await mantle.place(container_id, aid, token=token)
         except httpx.HTTPStatusError as exc:
             refused.append({"id": aid, "reason": _reason(exc)})
             continue

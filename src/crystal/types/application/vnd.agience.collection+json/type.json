@@ -83,6 +83,7 @@
     "default_state": "view",
     "is_container": true,
     "creatable": true,
+    "everyday": true,
     "viewer": null,
     "default_depth": 2,
     "max_depth": 5

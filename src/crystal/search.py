@@ -9,7 +9,7 @@ Its context holds:
 Running it reads what the caller may read from Mantle, newest first, with the query stems each hit
 matched, and orders those hits by the keys in turn:
 
-- `title`: an exact title first, then a title the query begins.
+- `title`: an exact title first, then a title the query begins, the query's filters left out.
 - `rarity`: the rarest matched words first, a word's rarity counted over what the caller may read.
 - `own`: the caller's own artifacts.
 - `coverage`: more matched words first.
@@ -34,6 +34,19 @@ PAGE = 200
 
 def _norm(text: Any) -> str:
     return re.sub(r"\s+", " ", str(text or "").strip().strip("\"'").casefold())
+
+
+#: The filter and control tokens Mantle's query parser takes out of a query's words
+#: (`search/query_parser.py`): `type:a,b`, `!tag:x`, `tag:="two words"`, `@sort:recency`.
+_FILTER_TOKEN = re.compile(r'(?:^|\s)(?:@\w+:\S+|!?\w+:[~=<>]?(?:"[^"]*"|\S+))')
+
+
+def _words(query_text: Any) -> str:
+    """The query's words alone, as a title is compared with them: its filters taken out, and the
+    `=` of an exact search. A picker's query names the types it lists (`type:...`), and a title is
+    never equal to that."""
+    text = _FILTER_TOKEN.sub(" ", str(query_text or ""))
+    return _norm(re.sub(r'(?<!\S)[+=]', "", text).replace('"', ""))
 
 
 def viewer(token: Optional[str]) -> Optional[str]:
@@ -62,7 +75,7 @@ def order(hits: Iterable[dict], query_text: str, rank: Iterable[str],
     for h in hits:
         for stem in set(h.get("matched") or ()):
             carriers[stem] = carriers.get(stem, 0) + 1
-    q = _norm(query_text)
+    q = _words(query_text)
 
     def title(h):
         t = _norm(h.get("title"))

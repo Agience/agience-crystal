@@ -105,6 +105,10 @@
     "expires_at": {
       "type": "string",
       "description": "When the invite lapses."
+    },
+    "from": {
+      "type": "string",
+      "description": "Who made the invite, from its grant row."
     }
   }
 }

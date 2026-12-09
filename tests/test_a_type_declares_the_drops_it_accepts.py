@@ -48,15 +48,43 @@ def make(registry, mantle):
     return Dispatcher(mantle, registry, Topology())
 
 
-def test_a_collection_adds_what_is_dropped_on_it(registry):
+def test_a_drop_whose_op_is_members_add_writes_no_link(registry):
+    """A collection's drop op is the native members.add, written on Crystal's own delegation, so a
+    person's drop is refused here and writes nothing: their client adds it in their own session."""
     m = DropMantle()
-    got = asyncio.run(make(registry, m).dispatch("c1", "drop", {"ids": ["n1", "p1", "c1", "gone"]},
-                                                 token="t"))
-    assert got["accepted"] == ["n1", "p1"]
-    assert got["refused"] == ["gone"]
-    assert got["result"] == {"added": ["n1", "p1"], "refused": []}
-    assert m.posts == [{"container_id": "c1", "source_artifact_id": "n1"},
-                       {"container_id": "c1", "source_artifact_id": "p1"}]
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(make(registry, m).dispatch("c1", "drop", {"ids": ["n1", "p1"]}, token="t"))
+    assert e.value.status_code == 409
+    assert "your own session" in e.value.detail
+    assert m.posts == []
+
+
+def test_a_drop_whose_op_is_not_members_add_still_runs_it():
+    """The refusal is for members.add only: a type whose drop names another op still gets it run
+    with the accepted ids."""
+    class Op:
+        kind, target = "native", "view.run"
+
+    class Types:
+        def _lineage(self, ct):
+            class T:
+                raw = {"drop": {"accepts": ["text/*"], "op": "collect"}}
+            return [T()]
+
+        def resolve_operation(self, ct, name):
+            return Op()
+
+    ran = []
+
+    async def run_op(name, payload):
+        ran.append((name, payload))
+        return {"ok": True}
+
+    got = asyncio.run(drop.receive(DropMantle(), Types(), "x/y", "c1", {"ids": ["n1", "p1"]}, "t",
+                                   run_op))
+    assert got["accepted"] == ["n1"] and got["refused"] == ["p1"]
+    assert ran == [("collect", {"artifacts": ["n1"]})]
+    assert got["result"] == {"ok": True}
 
 
 def test_an_archived_collection_takes_no_drops(registry):

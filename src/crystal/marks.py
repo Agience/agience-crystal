@@ -4,9 +4,9 @@ A type declares it in `view.tell_apart`: `{"by": "made" | "place", "unnamed": "<
 The type's own declaration wins over one it inherits. Marks are worked out over every artifact of
 the type the caller can reach, so they do not change with the page a client shows.
 
-- `made`: where several share a name (ignoring case), each gets `label_at`, the least of `day`,
-  `minute` or `second` of the time it was made that no other of them shares. Those still alike,
-  made in the same second or with no time, get `label_n`, their place from 2 in the order made.
+- `made`: where several share a name (ignoring case), each gets `label_at`: `day` when no other of
+  them was made that day, else `minute`. A label never carries seconds, so those still alike, made
+  in the same minute or with no time, get `label_n`, their place from 2 in the order made.
 - `place`: where several share a name, each gets `name_shared: true`; `place_in`, the shown name
   of the artifact holding it when that one is reachable too; and `place_yours`, whether the caller
   made it, when both are known.
@@ -65,21 +65,17 @@ def by_made(docs: Sequence[Dict[str, Any]], unnamed: str = "") -> Marks:
     for group in _groups(docs, unnamed):
         made = {str(d.get("id")): _made(d) for d in group}
         days: Dict[str, int] = {}
-        minutes: Dict[str, int] = {}
         for when in made.values():
             if when:
                 days[f"{when:%Y-%m-%d}"] = days.get(f"{when:%Y-%m-%d}", 0) + 1
-                minutes[f"{when:%Y-%m-%d %H:%M}"] = minutes.get(f"{when:%Y-%m-%d %H:%M}", 0) + 1
         shown_as: Dict[str, Tuple[Optional[str], str]] = {}
         for aid, when in made.items():
             if not when:
                 shown_as[aid] = (None, "")
             elif days[f"{when:%Y-%m-%d}"] < 2:
                 shown_as[aid] = ("day", f"{when:%Y-%m-%d}")
-            elif minutes[f"{when:%Y-%m-%d %H:%M}"] < 2:
-                shown_as[aid] = ("minute", f"{when:%Y-%m-%d %H:%M}")
             else:
-                shown_as[aid] = ("second", f"{when:%Y-%m-%d %H:%M:%S}")
+                shown_as[aid] = ("minute", f"{when:%Y-%m-%d %H:%M}")
         epoch = datetime.min.replace(tzinfo=timezone.utc)
         seen: Dict[Tuple[Optional[str], str], int] = {}
         for aid in sorted(made, key=lambda a: (made[a] or epoch, a)):
