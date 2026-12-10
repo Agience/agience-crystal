@@ -50,27 +50,26 @@ def test_config_reads_each_of_them():
 
 def test_a_push_with_no_service_token_sends_nothing_and_is_not_retried(monkeypatch, caplog):
     sent = []
-    for verb in ("get", "post", "patch"):
+    for verb in ("get", "post", "patch", "put"):
         monkeypatch.setattr(push_mod.requests, verb, lambda *a, **k: sent.append(a))
 
     def _no_token():
         raise RuntimeError("system principal unresolvable")
 
     monkeypatch.setattr(push_mod, "_service_token", _no_token)
-    monkeypatch.setattr(push_mod, "platform_operators_id", lambda: "platform-operators")
     slept = []
 
     async def sleep(d):
         slept.append(d)
 
     class _Registry:
-        """Reads the catalogue once per definition, as the real registry's upsert does first."""
+        """Gathers each definition, as the real registry does, before the one publish."""
 
         def __init__(self, client):
             self.client = client
 
         def register(self, op):
-            self.client._get("/artifacts/visible")
+            self.client.put_artifact(op)
 
     monkeypatch.setattr(push_mod, "OperatorRegistry", _Registry)
     monkeypatch.setattr(push_mod, "_split_valid", lambda ops: list(ops))

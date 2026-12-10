@@ -1,7 +1,8 @@
 """Personas, operator manifests and type definitions reach a Mantle that comes up late.
 
 All three are pushed from a background task at boot, through the one loop in `crystal.backoff`:
-a transport error or a 5xx is retried on one backoff with no attempt limit, and a 4xx stops it.
+a transport error or a 5xx is retried on one backoff with no attempt
+limit, and any other 4xx stops it.
 Each test here keeps Mantle down for 20 attempts, longer than any fixed attempt count would wait,
 then brings it up, and checks the push landed. The backoff's wait is replaced, so nothing sleeps.
 """

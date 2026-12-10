@@ -5,8 +5,11 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-09
+
 ### Changed
 
+- The persona host publishes its personas' operator definitions in one idempotent call to Mantle's `PUT /operator-definitions/personas`, and reads them back from `GET /operator-definitions`. It creates no artifact and writes no grant, and a 4xx from Mantle is named once and not retried.
 - A new artifact named after its type marks that title as a placeholder (`titled_by: "type"` in its context), so the editor can name it from its first line.
 - Workspaces that share a name are told apart by the day or the minute each was made, never the second; those made in the same minute are numbered from 2.
 - Crystal reads and writes artifacts on Mantle's core (`/core`), so an operation finds an artifact made there. Its Mantle client answers each core node in the artifact shape callers read. A recents collection and a desktop relay's server artifact are found by an `identity` kept in their context. An invite records who made it (`from`) from its grant row. The operator catalog push and the platform operators' listing stay on `/artifacts`.
