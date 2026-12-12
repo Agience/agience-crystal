@@ -484,12 +484,12 @@ class Dispatcher:
         workflow of operator steps goes where the type declares (`mcp_tool`: Lumen runs a single
         step, and a workflow made before steps were operators).
 
-        Whichever artifact holds a step holds that step's grants (FR-007). For a caller that
-        exchanges at Origin, the workflow is the holder of its inline steps: the caller's
-        delegation is exchanged once for the workflow's own token, and every inline step runs on
-        it, reaching what the workflow holds grants on. A step that is its own artifact (a
-        workflow nested as a step) is exchanged for under the workflow's token and runs its own
-        steps on its own token. `nested` runs a nested step without recording a run of its own.
+        The run acts on the delegation it came with: for Run now or a timer, the job delegation
+        the person approved at Origin (the workflow, its operators and the items they link). Every
+        step, and every step of a workflow nested as a step, runs on that one token, and Mantle's
+        core decides what it reaches, so each step needs the person's own grant. The core decides
+        reach on its nodes alone, so nothing is exchanged at Origin for the workflow or a step
+        (decided 2026-12-10). `nested` runs a nested step without recording a run of its own.
 
         The run's record is written as each step ends, and renewed by a heartbeat while a step
         runs, so its lease (`workflow_runner.LEASE`) holds while the run lives. `body.resume`
@@ -504,38 +504,14 @@ class Dispatcher:
         if run is None:
             return await self._mcp_tool(op, artifact, body, token)
         wid = str(artifact.get("root_id") or artifact.get("id") or "")
-        held: list = []
-
-        def exchanges() -> bool:
-            caller = _CALLER.get()
-            return caller is not None and caller.invokes_children
-
-        async def holder() -> list:
-            """The workflow's own caller and token, exchanged at Origin once per run."""
-            if not held:
-                caller = _CALLER.get()
-                own = caller if (caller.claims or {}).get("artifact") == wid \
-                    else await caller.for_child(wid, wid)
-                own_token = await own.for_mantle() if own is not None else None
-                if not own_token:
-                    raise HTTPException(status_code=403, detail="Origin made no token for this "
-                                        "workflow: the person holds no invoke on it")
-                held.extend([own, own_token, {}])
-            return held
 
         links: dict = {}
         if W.uses_links(run):
-            # The links are listed on the run's token and, for a run that exchanges, on the
-            # workflow's own token too: each listing shows only what its token may read, so a
-            # link either may read is found. A link it may not read is named as missing. A
-            # listing refused to one token (401, 403, 404) is that token reading none; any other
-            # failure is the run's answer, with its status: not a link gone missing.
-            tokens = [token]
-            if exchanges():
-                own_token = (await holder())[1]
-                if own_token != token:
-                    tokens.append(own_token)
-            for links_token in tokens:
+            # The links are listed on the run's token: the listing shows only what it may read,
+            # and a link it may not read is named as missing. A listing refused (401, 403, 404)
+            # reads none; any other failure is the run's answer, with its status: not a link gone
+            # missing.
+            for links_token in [token]:
                 try:
                     found = await self.mantle.links(wid, "*", token=links_token)
                 except httpx.HTTPStatusError as exc:
@@ -568,11 +544,7 @@ class Dispatcher:
         workspace_id = (body or {}).get("workspace_id") or artifact.get("collection_id")
 
         async def invoke(operator_id: str, args: dict):
-            if not exchanges():
-                return await self._invoke_operator(operator_id, args, token, listed, workspace_id)
-            own, own_token, own_listed = await holder()
-            return await self._as_step(own, own_token, own_listed, wid, operator_id, args,
-                                       workspace_id, run_token=token)
+            return await self._as_step(token, listed, operator_id, args, workspace_id)
 
         if nested:
             return await W.run_steps(run, params if isinstance(params, dict) else {}, resolve, invoke)
@@ -720,56 +692,35 @@ class Dispatcher:
                 logger.warning("could not edge run %s to %s", run_id, wid, exc_info=True)
         return run_id, ""
 
-    async def _as_step(self, holder, holder_token: str, listed: dict, wid: str, operator_id: str,
-                       args: dict, workspace_id, run_token=None):
-        """One step under its holder (FR-007). An inline step runs on the workflow's own token,
-        which reaches what the workflow holds grants on; its Mantle reads are on that token. Its
-        persona hop is the run's own: a persona takes only a delegation whose actor is itself, and
-        a hop from a workflow's token names the workflow as its actor. The step's operator is read on that token, or, where the workflow holds
-        Invoke on it and no Read, on the run's token; Invoke is always asked on the workflow's.
-        A step that is itself a workflow holds its own grants: the workflow's token is exchanged
-        at Origin for the step's, and the step runs its own steps on it. A step the workflow holds
-        no Invoke on is refused."""
+    async def _as_step(self, token: str, listed: dict, operator_id: str, args: dict,
+                       workspace_id):
+        """One step on the run's own delegation. A step that is itself a workflow runs its own
+        steps on that same token, with no run record of its own; any other step is its operator's
+        invoke, which needs the person's own Invoke on the operator (`_invoke_operator`)."""
         from crystal import workflow_runner as W
 
-        artifact = await self.mantle.get_artifact(operator_id, token=holder_token)
-        if artifact is None and run_token and run_token != holder_token:
-            artifact = await self.mantle.get_artifact(operator_id, token=run_token)
+        artifact = await self.mantle.get_artifact(operator_id, token=token)
         if artifact is not None and W.workflow_of(artifact, None) is not None:
-            step = await holder.for_child(wid, operator_id)
-            step_token = await step.for_mantle() if step is not None else None
-            if not step_token:
-                raise HTTPException(status_code=403, detail="Origin made no token for this step: "
-                                    "the workflow holds no invoke grant on it")
             op = self.types.resolve_operation(artifact.get("content_type") or "", "invoke")
-            mark = _CALLER.set(step)
-            try:
-                return await self._workflow(op, artifact, {"params": args, **(
-                    {"workspace_id": workspace_id} if workspace_id else {})}, step_token, nested=True)
-            finally:
-                _CALLER.reset(mark)
-        mark = _CALLER.set(holder)
-        try:
-            return await self._invoke_operator(operator_id, args, holder_token, listed, workspace_id,
-                                               artifact=artifact, read=True)
-        finally:
-            _CALLER.reset(mark)
+            return await self._workflow(op, artifact, {"params": args, **(
+                {"workspace_id": workspace_id} if workspace_id else {})}, token, nested=True)
+        return await self._invoke_operator(operator_id, args, token, listed, workspace_id,
+                                           artifact=artifact, read=True)
 
     async def _invoke_operator(self, operator_id: str, args: dict, token, listed: dict,
                                workspace_id=None, artifact=None, read: bool = False):
-        """One workflow step: the operator's invoke, with the step's arguments. Its persona and tool
-        are what the operator says, read on the caller's delegation (a timer's job grant opens it),
-        or, for an operator the platform provides, what the platform lists; an operator neither
-        shows is refused in words, never guessed."""
+        """One workflow step: the operator's invoke, with the step's arguments. Invoke on the
+        operator is what runs it, and it is all the step needs: Read is not asked. Its persona and
+        tool are what the operator says when the caller's delegation reads it, or, for an operator
+        the platform provides, what the platform lists, derived on the node and shown on Invoke;
+        an operator neither shows is refused in words, never guessed."""
         from crystal import workflow_runner as W
 
-        if not read:
-            artifact = await self.mantle.get_artifact(operator_id, token=token)
-        if artifact is None:
-            raise HTTPException(status_code=404, detail="the step's operator is not one you may read")
         if not await self.mantle.my_access(operator_id, "invoke", token=token):
             raise HTTPException(status_code=403, detail="you may not invoke the step's operator")
-        spec = W.context_of(artifact).get("operator") or {}
+        if not read:
+            artifact = await self.mantle.get_artifact(operator_id, token=token)
+        spec = (W.context_of(artifact).get("operator") or {}) if artifact is not None else {}
         if spec.get("server") and spec.get("tool"):
             op = self.types.resolve_operation(artifact.get("content_type") or "", "invoke")
             if op is not None and op.kind == "mcp_tool":
@@ -778,7 +729,7 @@ class Dispatcher:
         if not listed:
             listed.update({i.get("id"): i for i in await self.mantle.platform_operators(token=token)
                            if i.get("id")})
-        item = listed.get(operator_id) or listed.get(artifact.get("root_id"))
+        item = listed.get(operator_id) or (listed.get(artifact.get("root_id")) if artifact else None)
         if not item or not item.get("server") or not item.get("tool"):
             raise HTTPException(status_code=403, detail="this step's operator cannot be read here, so "
                                 "it cannot be run on this request")

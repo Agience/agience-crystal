@@ -5,6 +5,11 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-12
+
+### Fixed
+- A workflow runs on the delegation its run came with: for Run now or a timer, the job delegation the person approved. Every step, nested workflows included, runs on that one token and needs the person's own Invoke on its operator. Nothing is exchanged at Origin for the workflow or a step, so Run now on a workflow only Mantle's core holds no longer answers 403 "Origin made no token for this workflow".
+
 ## [0.2.9] - 2026-12-09
 
 ### Changed

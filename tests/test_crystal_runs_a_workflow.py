@@ -143,6 +143,31 @@ def test_an_operator_neither_readable_nor_listed_is_refused_in_words():
     assert out["isError"] is True and "cannot be read here" in out["content"][0]["text"] and not mcp.calls
 
 
+def test_a_saved_workflow_runs_a_platform_operator_it_may_invoke_but_not_read():
+    """The web app's save grants the workflow Invoke on each step's operator, not Read. Invoke
+    runs it: the platform's listing names the persona tool, and nothing more is read."""
+    steps = [{"name": "List my collections", "operator_id": "op-list", "arguments": {"limit": 3}}]
+    docs = {"wf": {"id": "wf", "root_id": "wf", "content_type": TRANSFORM,
+                   "context": json.dumps({"run": {"type": "workflow", "steps": steps}})}}
+    mantle, mcp, (made, hop) = Mantle(docs, PLATFORM), Mcp(), _hops()
+    out = asyncio.run(_dispatcher(mantle, mcp).dispatch("wf", "invoke", {}, token="run-key", persona_token=hop))
+    assert out["isError"] is False, out["content"][0]["text"]
+    assert made == ["sage"] and mcp.calls[0][1:3] == ("browse_collections", {"limit": 3})
+    assert ("my_access", "op-list", "invoke", "run-key") in mantle.calls
+
+
+def test_an_operator_the_run_may_not_invoke_is_refused_before_it_is_read():
+    import pytest
+    from fastapi import HTTPException
+
+    docs = {"op-list": {"id": "op-list", "content_type": OPERATOR, "context": "{}"}}
+    mantle, mcp = Mantle(docs, PLATFORM, may_invoke=False), Mcp()
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(_dispatcher(mantle, mcp)._invoke_operator("op-list", {}, "run-key", {}))
+    assert refused.value.status_code == 403 and "may not invoke" in refused.value.detail
+    assert not [c for c in mantle.calls if c[0] == "get"] and not mcp.calls
+
+
 def test_a_step_needs_the_operator_s_invoke_grant():
     docs = {"wf": {"id": "wf", "root_id": "wf", "content_type": TRANSFORM, "context": "{}"},
             "op-list": {"id": "op-list", "content_type": OPERATOR, "context": "{}"}}

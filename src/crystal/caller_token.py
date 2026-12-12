@@ -20,12 +20,10 @@ a refused hop reaches nothing. A grant key, a
 platform service token and any token Crystal cannot read pass as before; the persona or Mantle
 verifies them. Origin's sign-in bounds are honoured (`prism.trust.not_before`).
 
-Each piece manages itself and invokes its children (FR-007): a workflow run on a delegation
-narrowed to Crystal exchanges it at Origin for each step (`child`, the same token endpoint with
-`resource` = the step and `parent` = the workflow). Origin answers only when the workflow holds
-Invoke on the step, with a token acting as the step, narrowed to Crystal, that reaches what the
-step holds grants on and nothing else. The step runs on that token: its Mantle reads on its own
-server delegation, its persona hop from it.
+A workflow's steps run on the run's own delegation (`dispatcher._workflow`): Mantle's core decides
+what it reaches, and nothing is exchanged at Origin for the workflow or a step. A token Origin
+issues for a child artifact, its parent acting through a persona, is still read as narrowed to
+that persona (`_acts_for_child`).
 """
 from __future__ import annotations
 
@@ -286,15 +284,6 @@ async def _exchange_at_origin(narrowed: str, target: dict) -> Optional[str]:
         "client_assertion": assertion})
 
 
-async def child(narrowed: str, parent: str, step: str) -> Optional[str]:
-    """The token `step` runs on, exchanged at Origin from Crystal's narrowed delegation
-    `narrowed` with `parent` running, or None (the parent holds no Invoke on the step, or Crystal
-    holds no key)."""
-    return await _cached_exchange(("child", narrowed, parent, step), narrowed,
-                                  lambda: _exchange_at_origin(
-                                      narrowed, {"resource": step, "parent": parent}))
-
-
 @dataclass
 class Caller:
     raw: str
@@ -318,22 +307,6 @@ class Caller:
         if self.narrowed == CRYSTAL:
             return await hop(self.raw, slug)
         return await self.for_persona(slug)
-
-    @property
-    def invokes_children(self) -> bool:
-        """Does this caller exchange at Origin for each child it invokes (an Origin delegation
-        narrowed to Crystal)?"""
-        return self.claims is not None and self.narrowed == CRYSTAL
-
-    async def for_child(self, parent: str, step: str) -> Optional["Caller"]:
-        """The caller `step` runs as, `parent` invoking it, or None (Origin refused)."""
-        if not self.invokes_children:
-            return None
-        tok = await child(self.raw, parent, step)
-        claims = _verify_origin(tok) if tok else None
-        if claims is None or _narrowed_to(claims) != CRYSTAL:
-            return None
-        return Caller(raw=tok, claims=claims, narrowed=CRYSTAL)
 
     async def for_mantle(self) -> Optional[str]:
         """The token to call Mantle on for this caller, or None (refused)."""

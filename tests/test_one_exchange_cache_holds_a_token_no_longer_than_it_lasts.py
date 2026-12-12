@@ -57,14 +57,6 @@ def test_ten_concurrent_hops_make_one_post(clock, origin):
     assert C._IN_FLIGHT == {}
 
 
-def test_concurrent_child_exchanges_for_one_step_make_one_post(clock, origin):
-    async def five():
-        return await asyncio.gather(*(C.child("crystal-token", "wf", "step") for _ in range(5)))
-
-    assert asyncio.run(five()) == ["hop:step"] * 5
-    assert len(origin) == 1
-
-
 def test_a_token_is_held_no_longer_than_it_lasts(clock, origin):
     issued = _jwt(clock["t"] + 60)
     origin.answer = lambda form: issued
