@@ -1,6 +1,6 @@
 """With the core on, `/marks` and `/types/visible` read core nodes through `/core/visible`, never
 `/artifacts/visible`: two core collections with one name are told apart, and the core Inbox
-workspace (each person's first) is marked (B-6888)."""
+workspace (each person's first) is marked."""
 from __future__ import annotations
 
 import json

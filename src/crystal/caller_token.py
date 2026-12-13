@@ -12,7 +12,7 @@ before it calls Crystal (RFC 8693 token exchange):
 
 A person's full access token is refused at the door (401). A delegation narrowed to one persona
 reaches no other. To reach a persona for a person on Crystal's own delegation (an operation's
-`mcp_tool` dispatch, `GET /personas`), Crystal exchanges it at Origin per hop (John, 2026-11-03):
+`mcp_tool` dispatch, `GET /personas`), Crystal exchanges it at Origin per hop:
 RFC 8693 at Origin's token endpoint, `audience` = that persona, authenticated by Crystal's own key
 (an RFC 7523 client assertion), for a delegation narrowed to that persona, the same person, five
 minutes, no widening. Origin lists the hops it allows (Crystal to each persona) and records each;

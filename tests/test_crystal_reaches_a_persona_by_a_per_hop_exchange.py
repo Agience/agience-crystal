@@ -1,4 +1,4 @@
-"""Review 12, John's decision 2: cross-persona work goes through a per-hop exchange at Origin.
+"""Cross-persona work goes through a per-hop exchange at Origin.
 
 Crystal holds, for a person, only the delegation Origin narrowed to Crystal. To reach a persona for
 that person (an operation's `mcp_tool` dispatch, `GET /personas`), Crystal exchanges that delegation
@@ -190,7 +190,7 @@ def _server_registry():
 
 
 def test_a_customer_server_is_reached_through_iris_on_the_hop_to_iris(origin):
-    """BUG-049: the relay carries the delegation narrowed to Iris, never the caller's own."""
+    """The relay carries the delegation narrowed to Iris, never the caller's own."""
     topo = Topology()
     topo.register("iris", "http://iris/mcp")
     mcp = _RelayMcp()

@@ -1,4 +1,4 @@
-"""A workflow's steps, run by the gateway (John, 2026-11-10, BUG-048).
+"""A workflow's steps, run by the gateway.
 
 A workflow is a Transform whose run block lists steps, each an operator invoked with arguments: its
 own values, `$.previous` / `$.steps.<name>` for what an earlier step returned, and `@link.<name>`

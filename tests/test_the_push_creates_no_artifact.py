@@ -3,7 +3,7 @@ creates no artifact and writes no grant.
 
 Created as artifacts in the platform operators' collection, each definition cost a creation grant
 and a containment edge the authority never co-signed, and its create answered 404 until the
-collection's grant arrived, retried for a minute after every install (B-7095, B-7101). Mantle now
+collection's grant arrived, retried for a minute after every install. Mantle now
 stores them system-owned through `PUT /operator-definitions/{server}`.
 """
 from __future__ import annotations

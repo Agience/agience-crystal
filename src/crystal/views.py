@@ -21,6 +21,12 @@ lineage (its own first, then what it inherits, ending at the root `*/*`):
   while the predicate holds (while its content is still arriving, say). Every block along the
   lineage adds its own.
 
+A view's choices may also filter and order by field: `where` is a predicate a member must meet to
+show, and `order` is a list of sorts, each {"by": [path, ...], "order": "asc"|"desc", "text": bool},
+the first deciding and each next one breaking its ties (priority, then age). `order` wins over a
+named `sort`. `top` names an action: the answer's `top` is then the first shown member the caller
+holds that action on (the next item a worker may take), or null.
+
 A predicate is {"field": path, "equals" | "in" | "matches" | "reaches": ...}, optionally {"line": regex} to
 read the first line of the field matching it (its first group, trimmed); or {"all" | "any": [...]}
 or {"not": predicate}. `reaches` names a second path: it holds when both are numbers and the
@@ -178,6 +184,14 @@ def _sorted(items: List[dict], spec: Optional[dict]) -> List[dict]:
     return present + absent
 
 
+def _ordered(items: List[dict], specs: List[dict]) -> List[dict]:
+    """`items` by each sort of `specs` in turn: the first decides, each next one breaks its ties."""
+    out = list(items)
+    for spec in reversed([s for s in specs if isinstance(s, dict)]):
+        out = _sorted(out, spec)
+    return out
+
+
 def _sections(spec: dict, shown: List[dict], every: List[dict]) -> dict:
     """The shown members split into the main list and the sections `spec` declares, and how many
     derived members each counted owner has."""
@@ -247,7 +261,8 @@ def evaluate(rules: Rules, members: Iterable[dict], choices: dict, *, container_
     """The members that show under `choices`, in order, with the chips' and kinds' counts.
 
     `choices`: `apart` (the chosen keys), `kinds` (show only these), `hidden_kinds` (never these),
-    `sort` (a declared sort's name)."""
+    `where` (a predicate each shown member meets), `sort` (a declared sort's name) or `order` (a
+    list of sorts)."""
     chosen = set(choices.get("apart") or [])
     only = set(choices.get("kinds") or [])
     hidden = set(choices.get("hidden_kinds") or [])
@@ -280,10 +295,16 @@ def evaluate(rules: Rules, members: Iterable[dict], choices: dict, *, container_
         if apart == chosen and kind != rules.unnamed():
             kinds[kind] = kinds.get(kind, 0) + 1
 
+    where = choices.get("where")
     shown = [item for item, kind, apart in rows
-             if apart == chosen and kind not in hidden and (not only or kind in only)]
+             if apart == chosen and kind not in hidden and (not only or kind in only)
+             and (not where or holds(where, item))]
     sorts = rules.sorts()
-    shown = _sorted(shown, sorts.get(str(choices.get("sort") or DEFAULT_SORT)))
+    order = choices.get("order")
+    if isinstance(order, list) and order:
+        shown = _ordered(shown, order)
+    else:
+        shown = _sorted(shown, sorts.get(str(choices.get("sort") or DEFAULT_SORT)))
 
     chips = [{"key": k, "label": str(spec.get("label") or k), "count": counts.get(k, 0)}
              for k, spec in labels.items() if spec.get("always") or counts.get(k, 0)]
@@ -321,4 +342,16 @@ async def run(mantle: Any, types: TypeRegistry, container_id: str, body: dict, t
         items = [*live, *archived]
     choices = dict(body.get("params") or body)
     choices.pop("members", None)
-    return evaluate(Rules(types), items, choices, container_id=container_id)
+    top = str(choices.pop("top", "") or "")
+    out = evaluate(Rules(types), items, choices, container_id=container_id)
+    if top:
+        out["top"] = await _first_held(mantle, out["artifacts"], top, token)
+    return out
+
+
+async def _first_held(mantle: Any, shown: List[dict], action: str, token: Optional[str]) -> Optional[dict]:
+    """The first of `shown` the caller holds `action` on, in order, or None."""
+    for item in shown:
+        if await mantle.my_access(_key(item), action, token=token):
+            return item
+    return None

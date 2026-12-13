@@ -143,7 +143,7 @@ def _require_platform_service(request: Request, *, static_key: str = "") -> None
         return
     if not verify_service_token(token, anchors):
         # A service enrolled since this process started: the release that enrolled it added its
-        # anchor to the manifest in this keys folder (2026-11-10, BUG-031). Read the anchors again
+        # anchor to the manifest in this keys folder. Read the anchors again
         # rather than refuse it until a restart; a token no anchor on disk verifies is refused.
         fresh = load_trust_anchors(config.KEYS_DIR) or {}
         if fresh == anchors or not verify_service_token(token, fresh):
@@ -228,12 +228,12 @@ app = FastAPI(title="Agience Crystal (gateway)", lifespan=lifespan)
 
 #: The POST routes whose body this gateway parses. FastAPI reads and parses a route's body before
 #: the handler runs, so the handler's own credential check comes after the parse.
-_GATED_BODY = re.compile(r"^/(?:register|create|artifacts/[^/]+/op/[^/]+)/?$")
+_GATED_BODY = re.compile(r"^/(?:register|create|mcp|artifacts/[^/]+/op/[^/]+)/?$")
 
 
 class _BodyGate:
-    """Check the credential, then cap the body, before FastAPI parses `/register`, `/create` or an
-    operation.
+    """Check the credential, then cap the body, before FastAPI parses `/register`, `/create`, `/mcp`
+    or an operation.
 
     The same checks the handlers make (`_require_platform_service` for `/register`,
     `_require_bearer` for the others), run first, so an unauthenticated caller costs no JSON parse.
@@ -369,7 +369,7 @@ def _require_the_persona_itself(request: Request, slug: str) -> None:
         return
     if slug not in anchors:
         # A persona enrolled since this process started: its anchor was added to the manifest in
-        # this keys folder by the release that enrolled it (2026-11-10, BUG-031). Read the anchors
+        # this keys folder by the release that enrolled it. Read the anchors
         # again, once per registration, rather than refuse it until a restart.
         fresh = load_trust_anchors(config.KEYS_DIR) or {}
         if slug in fresh:
@@ -554,6 +554,11 @@ async def create_artifact(request: Request, body: dict = Body(default_factory=di
     return await app.state.dispatcher.create(
         content_type, body, token=await caller_token.for_mantle(caller.raw),
         persona_token=caller.for_persona_hop)
+
+
+# `/mcp`: the same operations, as an MCP tool (`mcp_server`).
+from crystal.mcp_server import router as _mcp_router  # noqa: E402
+app.include_router(_mcp_router)
 
 
 @app.post("/artifacts/{artifact_id}/op/{op_name}")

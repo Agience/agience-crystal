@@ -110,7 +110,7 @@ def test_a_token_from_before_its_person_s_sign_in_bound_is_refused(monkeypatch):
     assert _call(_client(mcp), "seraph-token").status_code == 401 and mcp.calls == []
 
 
-# ── BUG-119: concurrent calls share one exchange ─────────────────────────────────────────────────
+# ── concurrent calls share one exchange ────────────────────────────────────────────────────────
 
 class _Ident:
     def service_jwt(self, aud, **kw):

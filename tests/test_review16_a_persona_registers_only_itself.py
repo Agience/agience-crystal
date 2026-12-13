@@ -170,7 +170,7 @@ def test_a_type_another_server_holds_is_not_taken_over():
 
 
 def test_a_persona_enrolled_since_the_start_registers_without_a_restart(monkeypatch):
-    """2026-11-10, BUG-031: Sage's anchor was added to the manifest after Crystal started; Crystal
+    """Sage's anchor was added to the manifest after Crystal started; Crystal
     read its anchors once and refused Sage until a restart. A slug with no anchor loaded is looked
     up again on disk, once, and then registers like any other."""
     from crystal import main as M

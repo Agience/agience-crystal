@@ -1,4 +1,4 @@
-"""The gateway runs a workflow's steps (John, 2026-11-10, BUG-048).
+"""The gateway runs a workflow's steps.
 
 A step served by another persona never ran: Lumen handed each step to the gateway, but a request
 reaches Lumen through the gateway as a hop's result, which Origin never exchanges again. The gateway
@@ -224,7 +224,7 @@ def test_an_operator_is_given_the_workspace_the_run_is_in():
 
 
 # ---------------------------------------------------------------------------
-# BUG-050: each run is an artifact in the workflow's Runs collection, edged to the workflow
+# Each run is an artifact in the workflow's Runs collection, edged to the workflow
 # ---------------------------------------------------------------------------
 def _ctx(value):
     """A written context, sent as an object or as its JSON string."""

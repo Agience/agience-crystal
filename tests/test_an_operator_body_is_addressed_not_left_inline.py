@@ -1,6 +1,6 @@
 """An operator artifact's body goes to the CAS; the row carries the address.
 
-RULING 2 [John, 2026-08-26 — against exempting the operator catalogue]. Four registrars across
+The operator catalogue is not exempt. Four registrars across
 three personas each wrote `store.put_artifact(evolution.preserve_fitness(store, {...}))` with an
 inline `content`, and none addressed the body. All 25 rows
 `data_integrity_check.artifacts_holding_inline_plaintext` reports on 71/home are theirs —

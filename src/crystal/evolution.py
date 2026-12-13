@@ -61,7 +61,7 @@ def spec_hash(doc: dict) -> Optional[str]:
 def put_operator(store, doc: dict) -> dict:
     """Write one operator artifact: address its body, carry its fitness, store it. Returns the doc.
 
-    One home for "how an operator artifact is written" [ruling 2, John 2026-08-26]. Four registrars
+    One home for "how an operator artifact is written". Four registrars
     across three personas each spelled this as
     ``store.put_artifact(evolution.preserve_fitness(store, {...}))`` and none of them addressed the
     body — all 25 rows `artifacts_holding_inline_plaintext` reports on 71/home are theirs

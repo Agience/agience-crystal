@@ -168,7 +168,7 @@ def test_the_desktop_socket_takes_only_the_users_access_token(app, sign, claims,
 
 
 def test_the_routed_socket_reaches_the_handler(app, sign, monkeypatch):
-    # Through the router, as the desktop runtime connects (B-3446). With `WebSocket` unresolved
+    # Through the router, as the desktop runtime connects. With `WebSocket` unresolved
     # under postponed annotations, FastAPI read `websocket` as a required query parameter and
     # closed every connect with 1008 before the handler ran: uvicorn answered 403 and the relay
     # never read online.

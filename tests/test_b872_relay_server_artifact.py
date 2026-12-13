@@ -1,4 +1,4 @@
-"""B-872: a relay socket registers its server artifact, a drop marks it offline, and a call reaches
+"""A relay socket registers its server artifact, a drop marks it offline, and a call reaches
 another principal's socket only with an Invoke grant on that artifact.
 
 Everything here is a fake: the registry, the desktop socket, the Mantle lookup and the Invoke check;

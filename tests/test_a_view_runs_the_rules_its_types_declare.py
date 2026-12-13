@@ -16,13 +16,13 @@ COLLECTION = "application/vnd.agience.collection+json"
 #: A Markdown report's Status line, as every reader parses it.
 STATUS_CASES = [
     ("FR-020 Fleet\nStatus: Open. Raised 2026-11-12.", False),
-    ("BUG-050 Runs\nPriority: P2\nStatus: verified 2026.11.24", False),
-    ("BUG-012 Old\nStatus: closed in 202611.12.2", True),
-    ("BUG-013 Old\nStatus:   Closed in 202611.12.2 (verified)", True),
-    ("BUG-014 Quote\nThe log said Status: closed\nStatus: open", False),
-    ("BUG-015 First wins\nStatus: closed in 202611.12.2\nStatus: open", True),
+    ("Item 50 Runs\nPriority: P2\nStatus: verified 2026.11.24", False),
+    ("Item 12 Old\nStatus: closed in 202611.12.2", True),
+    ("Item 13 Old\nStatus:   Closed in 202611.12.2 (verified)", True),
+    ("Item 14 Quote\nThe log said Status: closed\nStatus: open", False),
+    ("Item 15 First wins\nStatus: closed in 202611.12.2\nStatus: open", True),
     ("FR-099 No status line", False),
-    ("BUG-016 Prefix only\nStatus: closedown planned", False),
+    ("Item 16 Prefix only\nStatus: closedown planned", False),
 ]
 
 

@@ -479,7 +479,7 @@ class Dispatcher:
         return ptoken
 
     async def _workflow(self, op, artifact, body, token, nested: bool = False):
-        """A workflow's steps, run here (John, 2026-11-10, BUG-048; `workflow_runner`): each the
+        """A workflow's steps, run here (`workflow_runner`): each the
         operator's own invoke, one hop to the persona that serves it. Anything that is not a
         workflow of operator steps goes where the type declares (`mcp_tool`: Lumen runs a single
         step, and a workflow made before steps were operators).

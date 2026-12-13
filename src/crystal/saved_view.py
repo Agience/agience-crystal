@@ -7,7 +7,7 @@ The view type declares under `saved_view`:
 - `name`: the name a view takes when none is given; `{title}` is the container's name.
 
 Its context holds the saved choices under `choices` (the `view.run` choices: `apart`, `kinds`,
-`hidden_kinds`, `sort`). Running it runs the container's view with those choices, the caller's
+`hidden_kinds`, `where`, `sort`, `order`, `top`). Running it runs the container's view with those choices, the caller's
 own choices winning over them.
 """
 from __future__ import annotations
