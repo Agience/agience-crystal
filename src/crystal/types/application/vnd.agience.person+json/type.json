@@ -1,0 +1,11 @@
+{
+  "content_type": "application/vnd.agience.person+json",
+  "audience": "person",
+  "version": 1,
+  "inherits": ["application/json"],
+  "description": "A person: a name, and nothing that reaches them on a channel. Each channel's record of them is a handle, joined to the person by a same-as link, never merged into it. A share to a person reaches the principals their verified sign-in handles name.",
+  "fields": {
+    "name": {"type": "text", "required": true}
+  },
+  "ui": {"label": "Person", "icon": "user", "creatable": true}
+}

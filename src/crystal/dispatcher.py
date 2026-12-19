@@ -26,7 +26,7 @@ from typing import Any, Optional, Tuple
 import httpx
 from fastapi import HTTPException
 
-from crystal import drop, grant_invite, kept, link_fields, members, recents, saved_view, search, titles, views
+from crystal import drop, grant_invite, kept, link_fields, members, notices, recents, saved_view, search, titles, views
 from crystal.personas import RELAY
 from crystal.workflow_runner import LINKS as _LINKS
 
@@ -713,7 +713,9 @@ class Dispatcher:
         operator is what runs it, and it is all the step needs: Read is not asked. Its persona and
         tool are what the operator says when the caller's delegation reads it, or, for an operator
         the platform provides, what the platform lists, derived on the node and shown on Invoke;
-        an operator neither shows is refused in words, never guessed."""
+        an operator neither shows is refused in words, never guessed. A listed operator's inputs
+        become its tool's arguments by the mapping the platform lists with it, as the operator's own
+        `operator.arguments` maps them when it is read."""
         from crystal import workflow_runner as W
 
         if not await self.mantle.my_access(operator_id, "invoke", token=token):
@@ -733,6 +735,8 @@ class Dispatcher:
         if not item or not item.get("server") or not item.get("tool"):
             raise HTTPException(status_code=403, detail="this step's operator cannot be read here, so "
                                 "it cannot be run on this request")
+        if isinstance(item.get("arguments"), dict):
+            args = self._resolve_mapping(item["arguments"], self._ref_namespace(None, {"params": args}))
         return await self._call_persona(str(item["server"]), str(item["tool"]), args, token)
 
     async def _call_persona(self, slug: str, tool: str, args: dict, token):
@@ -769,6 +773,9 @@ class Dispatcher:
                 return await self._run(artifact_id, name, payload, token)
             return await drop.receive(self.mantle, self.types, content_type, artifact_id, body,
                                       token, run_op)
+        # `operators.offered`: what takes this artifact as a drop, in the containers holding it.
+        if op.target == "operators.offered":
+            return await drop.offered(self.mantle, self.types, artifact_id, token)
         # `members.add`: each of `artifacts` added to this container.
         if op.target == "members.add":
             return await drop.add_members(self.mantle, artifact_id, body, token)
@@ -782,6 +789,11 @@ class Dispatcher:
         if op.target == "search.run":
             artifact = await self.mantle.get_artifact(artifact_id, token=token)
             return await search.run(self.mantle, artifact, body, token)
+        # `notice.*`: a notice in the caller's Inbox done (its artifact records it) or snoozed.
+        if op.target == "notice.done":
+            return await notices.done(self.mantle, artifact_id, token)
+        if op.target == "notice.snooze":
+            return await notices.snooze(self.mantle, artifact_id, body, token)
         # `grant_invite.offered`: the invites made for the caller, for their Inbox.
         if op.target == "grant_invite.offered":
             return await grant_invite.offered(self.mantle, grant_invite.CONTENT_TYPE, token)

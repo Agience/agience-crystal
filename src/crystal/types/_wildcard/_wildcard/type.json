@@ -344,6 +344,14 @@
         ]
       }
     },
+    "operators": {
+      "enabled": true,
+      "requires_grant": "read",
+      "dispatch": {
+        "kind": "native",
+        "target": "operators.offered"
+      }
+    },
     "members": {
       "enabled": true,
       "requires_grant": "read",

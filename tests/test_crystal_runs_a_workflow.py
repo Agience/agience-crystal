@@ -156,6 +156,23 @@ def test_a_saved_workflow_runs_a_platform_operator_it_may_invoke_but_not_read():
     assert ("my_access", "op-list", "invoke", "run-key") in mantle.calls
 
 
+def test_a_listed_operator_s_inputs_become_its_tool_s_arguments_by_its_listed_mapping():
+    """A run that may invoke a platform operator but not read it maps the step's inputs as the
+    operator's own context does, by the mapping the platform lists: "Use a server tool" takes
+    `server` and its tool takes `server_artifact_id`; an optional input left out stays out."""
+    listed = [{"id": "op-use", "server": "iris", "tool": "use_server_tool",
+               "arguments": {"server_artifact_id": "$.body.params.server", "tool": "$.body.params.tool",
+                             "arguments": "$.body.params.arguments?"}}]
+    mantle, mcp = Mantle({}, listed), Mcp()
+    step = {"server": "srv-1", "tool": "echo", "arguments": {"text": "pilot"}}
+    asyncio.run(_dispatcher(mantle, mcp)._invoke_operator("op-use", step, "run-key", {}))
+    assert mcp.calls[0][1:3] == ("use_server_tool", {"server_artifact_id": "srv-1", "tool": "echo",
+                                                     "arguments": {"text": "pilot"}})
+    asyncio.run(_dispatcher(mantle, mcp)._invoke_operator("op-use", {"server": "srv-1", "tool": "echo"},
+                                                          "run-key", {}))
+    assert mcp.calls[1][2] == {"server_artifact_id": "srv-1", "tool": "echo"}
+
+
 def test_an_operator_the_run_may_not_invoke_is_refused_before_it_is_read():
     import pytest
     from fastapi import HTTPException

@@ -1,0 +1,23 @@
+{
+  "content_type": "application/vnd.agience.push-subscription+json",
+  "audience": "platform",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "description": "A device a person enrolled for push, in their Inbox: its browser subscription (endpoint, and the keys a push is encrypted to). Mantle sends each notice put in that Inbox to it; deleting it stops them.",
+  "ui": {
+    "label": "Device",
+    "icon": "bell"
+  },
+  "view": {
+    "apart": {
+      "devices": {
+        "label": "Devices",
+        "when": {
+          "all": []
+        }
+      }
+    }
+  }
+}

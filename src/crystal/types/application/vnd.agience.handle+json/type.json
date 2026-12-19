@@ -1,0 +1,13 @@
+{
+  "content_type": "application/vnd.agience.handle+json",
+  "audience": "person",
+  "version": 1,
+  "inherits": ["application/json"],
+  "description": "One channel's record of a person or a thing: the channel (email, phone, slack, github, key, sign-in and the like), its value there, and whether the channel's own proof verified it (a code sent to it, a key that signs, a sign-in). A sign-in handle's value is the sign-in identity. A same-as link joins it to a person.",
+  "fields": {
+    "channel": {"type": "text", "required": true},
+    "value": {"type": "text", "required": true},
+    "verified": {"type": "boolean"}
+  },
+  "ui": {"label": "Handle", "icon": "at-sign", "creatable": true}
+}

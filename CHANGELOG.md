@@ -5,6 +5,14 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-18
+
+### Fixed
+- A host whose declared upstream is the serving process's own address is served by that process, not forwarded back to itself until it runs out of sockets. A relay call through Chorus answered 500 this way.
+
+### Changed
+- CONTRIBUTING.md gives the install and test commands for a fresh checkout, and CLAUDE.md briefs an agent that works on this repository.
+
 ## [0.2.11] - 2026-12-12
 
 ### Added
@@ -26,7 +34,7 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 - The persona host publishes its personas' operator definitions in one idempotent call to Mantle's `PUT /operator-definitions/personas`, and reads them back from `GET /operator-definitions`. It creates no artifact and writes no grant, and a 4xx from Mantle is named once and not retried.
 - A new artifact named after its type marks that title as a placeholder (`titled_by: "type"` in its context), so the editor can name it from its first line.
 - Workspaces that share a name are told apart by the day or the minute each was made, never the second; those made in the same minute are numbered from 2.
-- Crystal reads and writes artifacts on Mantle's core (`/core`), so an operation finds an artifact made there. Its Mantle client answers each core node in the artifact shape callers read. A recents collection and a desktop relay's server artifact are found by an `identity` kept in their context. An invite records who made it (`from`) from its grant row. The operator catalog push and the platform operators' listing stay on `/artifacts`.
+- Crystal reads and writes artifacts on Mantle's core (`/core`), so an operation finds an artifact made there. Its Mantle client answers each core node in the artifact shape callers read. A recents collection and a desktop relay's server artifact are found by an `identity` kept in their context. An invite records who made it (`from`) from its grant row. The operator catalogue push and the platform operators' listing stay on `/artifacts`.
 
 ## [0.2.8] - 2026-12-06
 

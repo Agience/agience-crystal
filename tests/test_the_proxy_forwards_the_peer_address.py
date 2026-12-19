@@ -94,3 +94,20 @@ def test_the_scheme_is_the_requests_own_and_the_host_is_kept(monkeypatch):
     fwd = _proxied(monkeypatch, {"X-Forwarded-Proto": "https"})
     assert fwd.get("x-forwarded-proto") == "http", fwd
     assert fwd.get("host") == "origin.agience.ai", fwd
+
+
+def test_a_host_whose_upstream_is_this_server_is_served_here(monkeypatch):
+    """Fails if the proxy forwards a host to its own address: every process of a node gets the one
+    upstream map, so Chorus found `chorus=<its own port>`, sent each request back to itself with the
+    Host kept, and a relay call through it ended in 'Too many open files' and a 500."""
+    monkeypatch.setenv("CRYSTAL_HOST_DOMAIN", "agience.ai")
+    monkeypatch.setenv("CRYSTAL_UPSTREAMS", "chorus=testserver:80,origin=127.0.0.1:8080")
+    monkeypatch.delenv("CRYSTAL_APEX_PERSONA", raising=False)
+    monkeypatch.setattr(httpx, "AsyncClient", _Captured)
+    host = importlib.import_module("crystal.host")
+    c = TestClient(host.build_app([]), client=(_PEER, 50000))
+    _Captured.seen = {}
+    c.get("/health", headers={"Host": "chorus.agience.ai"})
+    assert _Captured.seen == {}, "its own name was forwarded to itself"
+    c.get("/auth/whoami", headers={"Host": "origin.agience.ai"})
+    assert _Captured.seen["url"].startswith("http://127.0.0.1:8080/"), "another upstream is still forwarded"

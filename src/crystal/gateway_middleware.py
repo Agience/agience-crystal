@@ -10,10 +10,11 @@ Persona slugs are baked into the chorus image; UUIDs are deployment-specific
 random values from `platform_topology` (Mantle-side). Chorus has no way to
 compute them locally — it must fetch the map.
 
-Three dispatch kinds are wired:
+Two dispatch kinds are served:
   - `persona`  — local sub-app (path rewrite to slug)
-  - `external` — httpx-stream proxy to `context.upstream_uri`
   - `relay`    — forward over the user's active relay WebSocket session
+A server of kind `external` is answered 501: an outside MCP server is reached through iris's
+`call_mcp_server`, which checks the caller's invoke and makes the call through the egress guard.
 """
 from __future__ import annotations
 
@@ -234,7 +235,8 @@ class UniversalMCPGatewayMiddleware:
             # no-models rule is universal, including BYOK.
             await _send_json_status(
                 send, 501,
-                {"error": "external upstreams are not proxied (no-models rule, universal incl. BYOK)"},
+                {"error": "external upstreams are not proxied here: call them through iris's "
+                          "call_mcp_server, which checks invoke and guards the outbound call"},
             )
             return
 

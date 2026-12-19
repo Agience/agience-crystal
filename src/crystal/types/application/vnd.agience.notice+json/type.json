@@ -1,0 +1,41 @@
+{
+  "content_type": "application/vnd.agience.notice+json",
+  "audience": "platform",
+  "version": 1,
+  "inherits": ["application/json"],
+  "description": "What a workflow rule or a reminder told a person, in their Inbox: the artifact it is about (about), its title and the state it entered (state), never its content. Done writes last_done on the artifact when the person may update it; snooze puts the notice away until a time, when it comes back open.",
+  "workflow": {
+    "field": "status",
+    "initial": "open",
+    "states": {"open": {}, "snoozed": {}, "done": {"closes": true}},
+    "transitions": [
+      {"from": "open", "to": "done"},
+      {"from": "open", "to": "snoozed", "guard": {"required": ["snoozed_until"]}},
+      {"from": "snoozed", "to": "open"},
+      {"from": "snoozed", "to": "done"}
+    ],
+    "rules": [{"on": "due", "due": {"field": "snoozed_until", "to": "open"}}]
+  },
+  "view": {"apart": {"reminders": {"label": "Reminders", "when": {"all": []}}}},
+  "operations": {
+    "done": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": { "kind": "native", "target": "notice.done" }
+    },
+    "snooze": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": { "kind": "native", "target": "notice.snooze" },
+      "input_schema": {
+        "type": "object",
+        "properties": { "until": { "type": "string", "description": "When it comes back, ISO 8601 with its offset." } },
+        "required": ["until"]
+      }
+    }
+  },
+  "ui": {
+    "label": "Notice",
+    "icon": "bell"
+  }
+}

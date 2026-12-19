@@ -243,3 +243,18 @@ def test_a_type_adds_its_own_locks_to_what_it_inherits(registry):
                                      "busy": True, "processing": {"status": "pending_upload"}})}
     got = views.evaluate(views.Rules(registry), [member], {})
     assert got["locked"] == {"q1": ["share", "archive", "remove", "restore"]}
+
+
+def test_a_reminder_s_machinery_stands_apart_from_the_person_s_artifacts(registry):
+    """A reminder's schedule, each firing's run and notice, and an enrolled device are the platform's,
+    kept in the person's Inbox: the Inbox's view shows the artifact and sets them apart under a chip."""
+    rules = views.Rules(registry)
+    members = [item(1, "text/markdown"),
+               item(2, "application/vnd.agience.schedule+json"),
+               item(3, "application/vnd.agience.scheduled-run+json"),
+               item(4, "application/vnd.agience.notice+json"),
+               item(5, "application/vnd.agience.push-subscription+json")]
+    ids = lambda r: sorted(a["id"] for a in r["artifacts"])  # noqa: E731
+    assert ids(views.evaluate(rules, members, {})) == ["a1"]
+    assert ids(views.evaluate(rules, members, {"apart": ["reminders"]})) == ["a2", "a3", "a4"]
+    assert ids(views.evaluate(rules, members, {"apart": ["devices"]})) == ["a5"]

@@ -1,0 +1,17 @@
+{
+  "content_type": "application/vnd.agience.same-as+json",
+  "audience": "person",
+  "version": 1,
+  "inherits": ["application/json"],
+  "description": "A link between two records of one person or thing, kept in the collection of whoever asserted it and read under its grants: same-as joins them, not-same says they are apart so the likeness is not proposed again. It holds its evidence and who asserted it, and links to both records (of and to). Removing it undoes the join and leaves both records as they were; nothing is copied or merged.",
+  "fields": {
+    "relation": {"type": "enum", "values": ["same-as", "not-same"], "required": true, "immutable": true},
+    "evidence": {"type": "text", "required": true, "immutable": true},
+    "asserted_by": {"type": "text", "required": true, "immutable": true}
+  },
+  "edges": {
+    "of": ["application/vnd.agience.handle+json", "application/vnd.agience.person+json"],
+    "to": ["application/vnd.agience.person+json", "application/vnd.agience.handle+json"]
+  },
+  "ui": {"label": "Same as", "icon": "link"}
+}

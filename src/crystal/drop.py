@@ -9,6 +9,10 @@ A type declares under `drop`:
 Dropping sends the ids; this keeps those whose type is accepted and runs the op with them. An id
 the caller cannot read, or of a type not accepted, is refused and named in the answer.
 
+An artifact's operators are the other side of a drop: the members of the containers holding it
+whose type takes it as a drop, that the caller may invoke (`offered`). Running one is that
+operator's `drop` op with the artifact's id, so it keeps every check a drop keeps.
+
 A drop whose op is the native `members.add` is not run here. That op writes on Crystal's own
 delegation, which Origin allows only as a link that conducts nothing, so a person's drop written
 here would list the artifact to a collaborator who cannot open it. The person's client adds such a
@@ -68,8 +72,7 @@ async def receive(mantle: Any, types: TypeRegistry, content_type: str, artifact_
     me = await mantle.get_artifact(artifact_id, token=token)
     if (me or {}).get("state") == "archived":
         raise HTTPException(status_code=409, detail="An archived artifact takes no drops")
-    declared = types.resolve_operation(content_type, op)
-    if declared is not None and declared.kind == "native" and declared.target == "members.add":
+    if _adds_members(types, content_type, op):
         raise HTTPException(status_code=409, detail=(
             "A drop that adds members is written in your own session: add them through the "
             "collection's membership call"))
@@ -91,6 +94,41 @@ async def receive(mantle: Any, types: TypeRegistry, content_type: str, artifact_
         payload["workspace_id"] = str(body["workspace_id"])
     out["result"] = await run_op(op, payload)
     return out
+
+
+def _adds_members(types: TypeRegistry, content_type: str, op: str) -> bool:
+    """Whether the drop op `op` of `content_type` is the native `members.add`."""
+    declared = types.resolve_operation(content_type, op)
+    return declared is not None and declared.kind == "native" and declared.target == "members.add"
+
+
+async def offered(mantle: Any, types: TypeRegistry, artifact_id: str,
+                  token: Optional[str]) -> dict:
+    """`artifact_id`'s operators: each live member of a container holding it, that the caller
+    reads and may invoke, whose type's drop accepts the artifact's type and runs here. Answers
+    `{operators}`, each with its `id`, `title`, `content_type` and drop `label`, in the order the
+    containers hold them."""
+    me = await mantle.get_artifact(artifact_id, token=token)
+    if me is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    content_type = str(me.get("content_type") or "")
+    seen = {artifact_id}
+    out: List[dict] = []
+    for container in await mantle.holders(artifact_id, token=token):
+        for item in await mantle.children(container, token=token):
+            oid = str(item.get("id") or "")
+            if oid in seen:
+                continue
+            seen.add(oid)
+            item_type = str(item.get("content_type") or "")
+            s = spec(types, item_type)
+            op = str(s.get("op") or "")
+            if (op and "invoke" in (item.get("allowed_actions") or [])
+                    and accepted(content_type, [str(a) for a in s.get("accepts") or []])
+                    and not _adds_members(types, item_type, op)):
+                out.append({"id": oid, "title": item.get("name") or "", "content_type": item_type,
+                            "label": str(s.get("label") or "")})
+    return {"operators": out}
 
 
 async def add_members(mantle: Any, container_id: str, body: dict, token: Optional[str]) -> dict:

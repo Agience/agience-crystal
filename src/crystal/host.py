@@ -522,9 +522,15 @@ def build_app(personas: Sequence[Any]) -> FastAPI:
     async def _proxy_upstream(request, call_next):
         """Forward a declared-upstream host. The Host header is preserved so the upstream
         sees the name the caller used — origin mints tokens whose `iss`/`aud` depend on it, and
-        rewriting it to 127.0.0.1 turns a working node into 'Invalid token audience'."""
+        rewriting it to 127.0.0.1 turns a working node into 'Invalid token audience'.
+
+        A host whose upstream is this server's own address is served here: forwarding it would
+        send the request back to this same proxy, Host unchanged, until the process runs out of
+        sockets. Every process of a node is given the one upstream map, so a service finds its own
+        name in it."""
         addr = _upstream_for_host(request.headers.get("host", ""))
-        if not addr:
+        server = request.scope.get("server")
+        if not addr or (server and addr == "%s:%s" % tuple(server[:2])):
             return await call_next(request)
         import httpx
         from starlette.responses import Response

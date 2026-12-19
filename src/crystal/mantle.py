@@ -232,6 +232,15 @@ class MantleClient:
                 out.append(as_artifact(node))
         return out
 
+    async def holders(self, artifact_id: str, *, token: Optional[str] = None) -> list:
+        """The live containers holding the artifact that the caller reads
+        (`POST /core/memberships`, a read when it names no change)."""
+        r = await self._client.post("/core/memberships", json={"artifact_ids": [artifact_id]},
+                                    headers=self._headers(token))
+        r.raise_for_status()
+        items = (r.json() or {}).get("items") or []
+        return [str(c) for c in (items[0].get("container_ids") or [] if items else [])]
+
     async def children(self, artifact_id: str, *, state: str = "live",
                        token: Optional[str] = None) -> list:
         """Every member of the container in `state` (`live` or `archived`) the caller may read,
