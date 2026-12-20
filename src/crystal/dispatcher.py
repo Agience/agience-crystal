@@ -26,7 +26,7 @@ from typing import Any, Optional, Tuple
 import httpx
 from fastapi import HTTPException
 
-from crystal import drop, grant_invite, kept, link_fields, members, notices, recents, saved_view, search, titles, views
+from crystal import drop, kept, link_fields, members, notices, recents, saved_view, search, titles, views
 from crystal.personas import RELAY
 from crystal.workflow_runner import LINKS as _LINKS
 
@@ -128,8 +128,6 @@ class Dispatcher:
             return await recents.mine(self.mantle, self.types, content_type, token)
         if kind == "native" and op.target == "saved_view.save":
             return await saved_view.save(self.mantle, self.types, content_type, body, token)
-        if kind == "native" and op.target == "grant_invite.create":
-            return await grant_invite.create(self.mantle, self.types, content_type, body, token)
         if kind in ("native", "artifact_crud"):
             await link_fields.check(self.mantle, self.types, content_type, payload, token)
             # A create its writer named nowhere is titled as its type declares (`titles`).
@@ -188,12 +186,6 @@ class Dispatcher:
             result = await self._native(op, artifact_id, body, token, content_type)
             self._fire_describer(content_type, artifact_id, token)
             return result
-        if op.kind == "origin_session":
-            # An authority change: carried out in the person's own Origin session, never here.
-            # The answer names the Origin path, filled from what the artifact records.
-            raise HTTPException(status_code=409, detail={
-                "detail": f"'{op_name}' is carried out in your own Origin session",
-                **grant_invite.session_op(op, artifact)})
         raise HTTPException(status_code=500, detail=f"Unknown dispatch kind '{op.kind}'")
 
     # -- describers ----------------------------------------------------------
@@ -794,9 +786,6 @@ class Dispatcher:
             return await notices.done(self.mantle, artifact_id, token)
         if op.target == "notice.snooze":
             return await notices.snooze(self.mantle, artifact_id, body, token)
-        # `grant_invite.offered`: the invites made for the caller, for their Inbox.
-        if op.target == "grant_invite.offered":
-            return await grant_invite.offered(self.mantle, grant_invite.CONTENT_TYPE, token)
         raise HTTPException(
             status_code=501,
             detail=f"native op '{op.target}' pending — Mantle direct primitive not yet exposed",

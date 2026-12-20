@@ -57,16 +57,12 @@
         { "event": "artifact.created", "phase": "after" }
       ],
       "observe": { "enabled": true, "transports": ["sse", "websocket"] }
-    },
-    "invites": {
-      "enabled": true,
-      "requires_grant": "read",
-      "dispatch": { "kind": "native", "target": "grant_invite.offered" }
     }
   },
   "naming": { "new": "New workspace" },
   "kept": {
     "which": "first_made",
+    "named": "Inbox",
     "refuses": ["trash", "delete"],
     "detail": "Your Inbox is not trashed or deleted.",
     "mark": "inbox"

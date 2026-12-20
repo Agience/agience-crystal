@@ -5,6 +5,19 @@ All notable changes to `agience-crystal` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-20
+
+### Added
+
+- A source type: a channel a person can connect, which says by provider and scope what they may connect, with a read operation and a disconnect operation that run through Iris.
+- A sharing zone type, with a test of what it holds.
+
+### Changed
+
+- The status workflow is named Status workflow, apart from the runnable Workflow type.
+- The kept Inbox is the oldest workspace a person made under the name Inbox.
+- Invites are Origin's alone: Crystal makes no invite record and lists none.
+
 ## [0.2.12] - 2026-12-18
 
 ### Fixed

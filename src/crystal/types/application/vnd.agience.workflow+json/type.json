@@ -4,6 +4,9 @@
   "inherits": [
     "application/json"
   ],
+  "ui": {
+    "label": "Status workflow"
+  },
   "description": "The statuses work items move through and the transitions between them. Each status names its category (todo, in-progress or done). Each transition names from, to, and its conditions, validators, required fields and post-functions.",
   "fields": {
     "statuses": {

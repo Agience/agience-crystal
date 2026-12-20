@@ -37,7 +37,7 @@ def normalize_ct(content_type: str) -> str:
 @dataclass(frozen=True)
 class OperationSpec:
     name: str
-    kind: str                      # dispatch.kind: mcp_tool | native | artifact_crud | workflow | origin_session
+    kind: str                      # dispatch.kind: mcp_tool | native | artifact_crud | workflow
     target: Optional[str]          # dispatch.target — "persona.tool", the flat form
     #: The referential form every shipped mcp_tool descriptor actually uses. A value may be a
     #: literal ("lumen") or a `$.`-rooted path resolved per call against the artifact and the

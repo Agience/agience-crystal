@@ -1,0 +1,47 @@
+{
+  "content_type": "application/vnd.agience.source+json",
+  "audience": "platform",
+  "version": 1,
+  "inherits": ["application/json"],
+  "description": "A channel the person already gets, brought into their feed. ui.connect lists the kinds a person may connect, each with the provider whose consent it needs and the scopes it reads; kinds of one provider are connected with one consent, through the platform's own client for that provider. A source names what it reads (kind: gmail, google_calendar, github), the collection its items go into (into), and what its adapter needs, such as the authorizer that holds its credential. Read writes each item newer than its cursor into that collection as a message artifact with a link back to it; a timer on the source reads it on a schedule. Disconnect revokes the account's token at the provider and deletes its credential, its authorizer, every source reading through it and their timers; with remove_items, also every item they brought in.",
+  "view": {"apart": {"sources": {"label": "Sources", "when": {"all": []}}}},
+  "operations": {
+    "read": {
+      "enabled": true,
+      "requires_grant": "update",
+      "dispatch": {
+        "kind": "mcp_tool",
+        "server_ref": "iris",
+        "tool_ref": "read_source",
+        "arguments": {"artifact_id": "$.id"}
+      }
+    },
+    "disconnect": {
+      "enabled": true,
+      "requires_grant": "delete",
+      "dispatch": {
+        "kind": "mcp_tool",
+        "server_ref": "iris",
+        "tool_ref": "disconnect",
+        "arguments": {"source_id": "$.id", "remove_items": "$.body.params.remove_items?"}
+      }
+    }
+  },
+  "ui": {
+    "label": "Source",
+    "icon": "inbox",
+    "connect": {
+      "kinds": [
+        {"kind": "gmail", "label": "Gmail", "provider": "google",
+         "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]},
+        {"kind": "google_calendar", "label": "Google Calendar", "provider": "google",
+         "scopes": ["https://www.googleapis.com/auth/calendar.readonly"]},
+        {"kind": "github", "label": "GitHub", "provider": "github", "scopes": ["notifications"]}
+      ],
+      "providers": {
+        "google": {"label": "Google"},
+        "github": {"label": "GitHub"}
+      }
+    }
+  }
+}

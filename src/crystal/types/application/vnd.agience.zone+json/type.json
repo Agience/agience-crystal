@@ -1,0 +1,40 @@
+{
+  "content_type": "application/vnd.agience.zone+json",
+  "version": 1,
+  "inherits": [
+    "application/json"
+  ],
+  "readable_context": true,
+  "description": "A sharing zone: a rule that grants each object made in its scope to its receivers. Creating an object writes one plain grant per receiver, naming the zone and clamped to what the zone's owner holds. The narrowest zone covering an object decides; one with no receivers stops every wider zone. A credential, an object opted out with outside_zones, and an item a source brought in (unless its source names the zone in its zones) get no zone grant. Mantle reads the rule inside the create of every other artifact, so its context is readable.",
+  "ui": {
+    "label": "Sharing zone",
+    "icon": "users",
+    "creatable": true
+  },
+  "context_schema": {
+    "title": {
+      "type": "string",
+      "description": "Display name, such as Family."
+    },
+    "scope": {
+      "type": "object",
+      "description": "What the zone covers: {\"collection\": id} (that collection and everything inside it), {\"store\": principal} (what that person makes), or {\"authority\": true} (everything here)."
+    },
+    "receivers": {
+      "type": "array",
+      "description": "Who is granted: each {\"principal\": id}, {\"person\": person id} (every verified sign-in of that person) or {\"members\": true} (each person in members). None makes the zone an exclusion."
+    },
+    "members": {
+      "type": "array",
+      "description": "Person ids the {\"members\": true} receiver names. Removing one revokes the grants the zone made them, and only those."
+    },
+    "actions": {
+      "type": "array",
+      "description": "What each receiver is granted, from create, read, update, delete, evict, invoke, add, share, admin."
+    },
+    "conditions": {
+      "type": "object",
+      "description": "Optional limits: content_types (a list), origin (here or source), after and before (ISO times of creation), assurance. A condition this node cannot read applies nothing."
+    }
+  }
+}

@@ -4,23 +4,8 @@
   "inherits": [
     "application/json"
   ],
-  "description": "An invite to a resource, recorded as an artifact. Origin makes the invite in the inviter's Origin session; this artifact records it in the inviter's container, from the invite's own grant row (resource, actions, expiry), and Origin lets the invitee read it. Accepting, declining and revoking change authority, so they are carried out in the person's own Origin session at the path each operation declares; the role applied is the one the invite records (FR-004).",
+  "description": "An invite to a resource, as an earlier release recorded it. Origin holds every invite: a person's Inbox lists the ones that name them from Origin, and accepting and declining are taken in their own Origin session. An artifact of this type is no longer made; one already made may be read and deleted (FR-004).",
   "operations": {
-    "create": {
-      "enabled": true,
-      "requires_grant": "create",
-      "dispatch": {
-        "kind": "native",
-        "target": "grant_invite.create"
-      },
-      "audit": true,
-      "emits": [
-        {
-          "event": "invite.created",
-          "phase": "after"
-        }
-      ]
-    },
     "read": {
       "enabled": true,
       "requires_grant": "read",
@@ -34,34 +19,6 @@
       "dispatch": {
         "kind": "artifact_crud"
       }
-    },
-    "accept": {
-      "enabled": true,
-      "requires_grant": "read",
-      "dispatch": {
-        "kind": "origin_session",
-        "target": "/auth/me/authority/invites/{invite_id}/accept"
-      },
-      "emits": [
-        {
-          "event": "invite.accepted",
-          "phase": "after"
-        }
-      ]
-    },
-    "decline": {
-      "enabled": true,
-      "requires_grant": "read",
-      "dispatch": {
-        "kind": "origin_session",
-        "target": "/auth/me/authority/invites/{invite_id}/decline"
-      },
-      "emits": [
-        {
-          "event": "invite.declined",
-          "phase": "after"
-        }
-      ]
     }
   },
   "ui": {

@@ -23,14 +23,20 @@ def registry():
 
 
 class KeptMantle:
-    """Ann made w1 then w2; Bob made w3. Collection c1 is Ann's first collection."""
+    """Ann made her Inbox w1, then w2; Bob made w0, named nothing, then his Inbox w3. Collection c1
+    is Ann's first collection."""
 
     def __init__(self):
         self.calls = []
         self.docs = {
-            "w1": {"id": "w1", "content_type": WS, "created_by": "ann", "created_time": "2026-01-01"},
-            "w2": {"id": "w2", "content_type": WS, "created_by": "ann", "created_time": "2026-02-01"},
-            "w3": {"id": "w3", "content_type": WS, "created_by": "bob", "created_time": "2026-03-01"},
+            "w1": {"id": "w1", "content_type": WS, "created_by": "ann", "created_time": "2026-01-01",
+                   "context": {"title": "Inbox"}},
+            "w2": {"id": "w2", "content_type": WS, "created_by": "ann", "created_time": "2026-02-01",
+                   "context": {"title": "Projects"}},
+            "w0": {"id": "w0", "content_type": WS, "created_by": "bob", "created_time": "2025-11-09",
+                   "context": {"title": ""}},
+            "w3": {"id": "w3", "content_type": WS, "created_by": "bob", "created_time": "2026-03-01",
+                   "name": "inbox"},
             "c1": {"id": "c1", "content_type": COL, "created_by": "ann", "created_time": "2026-01-01"},
         }
 
@@ -75,11 +81,12 @@ def test_a_version_of_a_kept_artifact_is_kept(registry):
     assert e.value.status_code == 409 and m.calls == []
 
 
-def test_a_later_workspace_is_trashed_and_deleted(registry):
+@pytest.mark.parametrize("aid", ["w2", "w0"])
+def test_a_later_workspace_and_an_older_one_not_named_inbox_are_trashed_and_deleted(registry, aid):
     m = KeptMantle()
-    run(registry, m, "w2", "trash")
-    run(registry, m, "w2", "delete")
-    assert m.calls == [("trash", "w2"), ("delete", "w2")]
+    run(registry, m, aid, "trash")
+    run(registry, m, aid, "delete")
+    assert m.calls == [("trash", aid), ("delete", aid)]
 
 
 def test_a_type_that_declares_nothing_kept_keeps_nothing(registry):
@@ -94,7 +101,8 @@ def test_the_listing_marks_the_kept_and_drops_what_it_refuses(registry):
     docs = [dict(d, allowed_actions=["read", "update", "delete"])
             for d in asyncio.run(m.visible(WS))]
     out = {d["id"]: d for d in asyncio.run(kept.mark(m, registry, WS, docs, "t"))}
-    assert out["w1"]["inbox"] and out["w3"]["inbox"] and "inbox" not in out["w2"]
+    assert out["w1"]["inbox"] and out["w3"]["inbox"]
+    assert "inbox" not in out["w2"] and "inbox" not in out["w0"]
     assert out["w1"]["allowed_actions"] == ["read", "update"]
     assert out["w2"]["allowed_actions"] == ["read", "update", "delete"]
 
@@ -106,3 +114,11 @@ def test_first_made_takes_the_oldest_then_the_lowest_id():
             {"id": "d", "created_time": "0"}]
     assert kept.first_made(docs) == {"c"}
     assert kept.first_made(docs[:2]) == {"a"}
+
+
+def test_first_made_named_takes_the_oldest_under_that_name():
+    docs = [{"id": "a", "created_by": "x", "created_time": "0", "context": {"title": ""}},
+            {"id": "b", "created_by": "x", "created_time": "1", "context": {"title": "Desk"}},
+            {"id": "c", "created_by": "x", "created_time": "2", "context": {"title": "INBOX"}}]
+    assert kept.first_made(docs, "Inbox") == {"c"}
+    assert kept.first_made(docs[:2], "Inbox") == set()
